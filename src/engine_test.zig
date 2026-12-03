@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! End to end: a scratch root, rule files, stub programs, the real engine
+//! (spec section 10, DKS-050). Programs run on the host with `no_chroot`; the
+//! stubs are `/bin/sh -c` one-liners that append to a marker file.
+
+const std = @import("std");
+const engine = @import("engine.zig");
+const loader = @import("loader.zig");
+const fsinfo = @import("fsinfo.zig");
+const state = @import("state.zig");
+const linux = std.os.linux;
+const testing = std.testing;
+const Io = std.Io;
+
+const Fixture = struct {
+    tmp: testing.TmpDir,
+    root: []u8,
+    arena: std.heap.ArenaAllocator,
+    out: Io.Writer.Allocating,
+    err: Io.Writer.Allocating,
+
+    fn init() !*Fixture {
+        const f = try testing.allocator.create(Fixture);
+        errdefer testing.allocator.destroy(f);
+        f.tmp = testing.tmpDir(.{});
+        errdefer f.tmp.cleanup();
+        const real = try f.tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(real);
+        f.root = try testing.allocator.dupe(u8, real);
+        f.arena = std.heap.ArenaAllocator.init(testing.allocator);
+        f.out = Io.Writer.Allocating.init(testing.allocator);
+        f.err = Io.Writer.Allocating.init(testing.allocator);
+        // The rule directory must not be group-writable (umask 002 would make it so).
+        try f.tmp.dir.createDirPath(testing.io, "usr/lib/dksysconf/rules.d");
+        try f.chmod("/usr/lib/dksysconf/rules.d", 0o755);
+        return f;
+    }
+
+    fn deinit(f: *Fixture) void {
+        f.out.deinit();
+        f.err.deinit();
+        f.arena.deinit();
+        testing.allocator.free(f.root);
+        f.tmp.cleanup();
+        testing.allocator.destroy(f);
+    }
+
+    fn chmod(f: *Fixture, path: []const u8, mode: u32) !void {
+        const full = try std.fmt.allocPrintSentinel(testing.allocator, "{s}{s}", .{ f.root, path }, 0);
+        defer testing.allocator.free(full);
+        if (linux.errno(linux.chmod(full.ptr, mode)) != .SUCCESS) return error.ChmodFailed;
+    }
+
+    /// A rule file; `%R` in the text stands for the root.
+    fn rules(f: *Fixture, name: []const u8, text: []const u8) !void {
+        const body = try std.mem.replaceOwned(u8, testing.allocator, text, "%R", f.root);
+        defer testing.allocator.free(body);
+        const rel = try std.fmt.allocPrint(testing.allocator, "usr/lib/dksysconf/rules.d/{s}", .{name});
+        defer testing.allocator.free(rel);
+        try f.tmp.dir.writeFile(testing.io, .{ .sub_path = rel, .data = body });
+        const abs = try std.fmt.allocPrint(testing.allocator, "/{s}", .{rel});
+        defer testing.allocator.free(abs);
+        try f.chmod(abs, 0o644);
+    }
+
+    fn file(f: *Fixture, rel: []const u8, data: []const u8) !void {
+        if (std.fs.path.dirname(rel)) |d| try f.tmp.dir.createDirPath(testing.io, d);
+        try f.tmp.dir.writeFile(testing.io, .{ .sub_path = rel, .data = data });
+    }
+
+    fn engineFor(f: *Fixture, opts: engine.Options) !engine.Engine {
+        var o = opts;
+        o.root = f.root;
+        o.no_chroot = true;
+        o.required_uid = linux.getuid();
+        var e: engine.Engine = .{ .gpa = testing.allocator, .arena = f.arena.allocator(), .io = testing.io, .opts = o, .out = &f.out.writer, .err = &f.err.writer };
+        try e.load();
+        return e;
+    }
+
+    fn read(f: *Fixture, rel: []const u8) ![]u8 {
+        return f.tmp.dir.readFileAlloc(testing.io, rel, testing.allocator, .limited(1 << 20)) catch |e| switch (e) {
+            error.FileNotFound => return testing.allocator.dupe(u8, ""),
+            else => return e,
+        };
+    }
+
+    fn errText(f: *Fixture) []const u8 {
+        return f.err.written();
+    }
+};
+
+fn has(hay: []const u8, needle: []const u8) bool {
+    return std.mem.indexOf(u8, hay, needle) != null;
+}
+
+fn expectHas(hay: []const u8, needle: []const u8) !void {
+    if (!has(hay, needle)) {
+        std.debug.print("expected to find '{s}' in:\n{s}\n", .{ needle, hay });
+        return error.TestExpectedText;
+    }
+}
+
+const two_tasks =
+    \\[[task]]
+    \\name = "second"
+    \\after = ["first"]
+    \\run = ["/bin/sh", "-c", "echo second >> %R/marker"]
+    \\[[task]]
+    \\name = "first"
+    \\run = ["/bin/sh", "-c", "echo first >> %R/marker"]
+    \\
+;
+
+test "run --all runs in order, records state, check goes from 3 to 0, a second run still works" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml", two_tasks);
+
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e.check()); // never run
+
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    const m = try f.read("marker");
+    defer testing.allocator.free(m);
+    try testing.expectEqualStrings("first\nsecond\n", m);
+    try expectHas(f.errText(), "first: ok");
+    try expectHas(f.errText(), "second: ok");
+
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.check()); // DKS-052
+
+    // idempotent: running again changes nothing that matters
+    try testing.expectEqual(engine.exit_ok, try e2.run(.all));
+    try testing.expectEqual(engine.exit_ok, try e2.check());
+
+    // the log has what the programs and the engine wrote
+    const log = try f.read("var/log/dksysconf.log");
+    defer testing.allocator.free(log);
+    try expectHas(log, "== first: /bin/sh -c");
+}
+
+test "dry run prints and writes nothing" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml", two_tasks);
+    var e = try f.engineFor(.{ .dry_run = true });
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try expectHas(f.errText(), "first: would run: /bin/sh -c");
+    const m = try f.read("marker");
+    defer testing.allocator.free(m);
+    try testing.expectEqual(@as(usize, 0), m.len);
+    try testing.expect(!fsinfo.exists(try std.fmt.allocPrint(f.arena.allocator(), "{s}/var/lib/dksysconf/first.toml", .{f.root})));
+    try testing.expect(!fsinfo.exists(try std.fmt.allocPrint(f.arena.allocator(), "{s}/var/log/dksysconf.log", .{f.root})));
+}
+
+test "failure: the rest still runs; fatal skips what comes after" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "a-bad"
+        \\run = ["/bin/sh", "-c", "echo oops; exit 4"]
+        \\[[task]]
+        \\name = "b-good"
+        \\after = ["a-bad"]
+        \\run = ["/bin/true"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_failed, try e.run(.all));
+    try expectHas(f.errText(), "a-bad: FAILED (exit 4, see /var/log/dksysconf.log)");
+    try expectHas(f.errText(), "b-good: ok");
+    const st = (try state.read(testing.allocator, f.arena.allocator(), testing.io, f.root, "a-bad")).?;
+    try testing.expectEqual(state.Result.failed, st.result);
+    try testing.expectEqual(@as(i32, 4), st.exit_status);
+    // a failed task is due again, and `run NAME` retries just it
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e2.check());
+    try expectHas(f.out.written(), "a-bad: due (failed last time)");
+
+    const g = try Fixture.init();
+    defer g.deinit();
+    try g.rules("a.toml",
+        \\[[task]]
+        \\name = "a-fatal"
+        \\failure = "fatal"
+        \\run = ["/bin/false"]
+        \\[[task]]
+        \\name = "b-after"
+        \\after = ["a-fatal"]
+        \\run = ["/bin/sh", "-c", "echo ran >> %R/marker"]
+        \\
+    );
+    var ge = try g.engineFor(.{});
+    try testing.expectEqual(engine.exit_failed, try ge.run(.all));
+    try expectHas(g.errText(), "b-after: skipped (an earlier task failed fatally: a-fatal)");
+    const m = try g.read("marker");
+    defer testing.allocator.free(m);
+    try testing.expectEqual(@as(usize, 0), m.len);
+}
+
+test "a missing needs is skipped, not failed; disabled is skipped; online is skipped in another root" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "needs-tool"
+        \\needs = ["/usr/bin/not-installed"]
+        \\run = ["/bin/false"]
+        \\[[task]]
+        \\name = "off"
+        \\disabled = true
+        \\run = ["/bin/false"]
+        \\[[task]]
+        \\name = "live"
+        \\online = true
+        \\run = ["/bin/false"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try expectHas(f.errText(), "needs-tool: skipped (not installed)");
+    try expectHas(f.errText(), "off: skipped (disabled)");
+    try expectHas(f.errText(), "live: skipped (needs a running system)");
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.check()); // nothing is due
+}
+
+test "dirs: append and each, through --trigger, with the icon-theme filter" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.file("usr/share/fonts/TTF/a.ttf", "x");
+    try f.file("usr/share/fonts/OTF/b.otf", "x");
+    try f.file("usr/share/icons/hicolor/index.theme", "x");
+    try f.file("usr/share/icons/not-a-theme/readme", "x");
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "font-cache"
+        \\when = ["/usr/share/fonts", "/usr/share/fonts/*"]
+        \\dirs = "append"
+        \\run = ["/bin/sh", "-c", "echo \"fonts: $@\" >> %R/marker", "x"]
+        \\[[task]]
+        \\name = "icon-cache"
+        \\when = ["/usr/share/icons/*"]
+        \\dirs = "each"
+        \\run = ["/bin/sh", "-c", "echo \"icons: $1\" >> %R/marker", "x"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.{ .trigger = &.{ "/usr/share/fonts/TTF", "/usr/share/icons/hicolor", "/usr/share/icons/not-a-theme", "/usr/share/icons/gone", "/etc/unrelated" } }));
+    const m = try f.read("marker");
+    defer testing.allocator.free(m);
+    try expectHas(m, "fonts: /usr/share/fonts/TTF\n");
+    try expectHas(m, "icons: /usr/share/icons/hicolor\n");
+    try testing.expect(!has(m, "not-a-theme"));
+    try testing.expect(!has(m, "gone"));
+    try testing.expect(!has(m, "OTF")); // not named by the trigger
+
+    // a trigger whose directories do not exist: skipped, still success
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.run(.{ .trigger = &.{"/usr/share/icons/gone"} }));
+    try expectHas(f.errText(), "icon-cache: skipped (nothing to do)");
+
+    // --all expands the patterns: every font directory, every real theme
+    var e3 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e3.run(.all));
+    const m2 = try f.read("marker");
+    defer testing.allocator.free(m2);
+    try expectHas(m2, "fonts: /usr/share/fonts /usr/share/fonts/OTF /usr/share/fonts/TTF\n");
+
+    // nothing names this directory: not an error
+    var e4 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e4.run(.{ .trigger = &.{"/nowhere"} }));
+}
+
+test "a directory changed after the last run makes the task due again" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.file("usr/share/mime/a.xml", "x");
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "mime"
+        \\when = ["/usr/share/mime"]
+        \\dirs = "append"
+        \\run = ["/bin/true"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.check());
+
+    try f.file("usr/share/mime/new.xml", "y"); // a package installed a file
+    var e3 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e3.check());
+    try expectHas(f.out.written(), "mime: due (/usr/share/mime changed)");
+}
+
+test "run NAME: unknown name is a usage error; a named task runs alone" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml", two_tasks);
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_usage, try e.run(.{ .names = &.{"nope"} }));
+    try testing.expectEqual(engine.exit_ok, try e.run(.{ .names = &.{"first"} }));
+    const m = try f.read("marker");
+    defer testing.allocator.free(m);
+    try testing.expectEqualStrings("first\n", m);
+}
+
+test "a rule error costs only its task and makes the exit status 2" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "good"
+        \\run = ["/bin/true"]
+        \\[[task]]
+        \\name = "bad"
+        \\run = ["relative"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_usage, try e.run(.all));
+    try expectHas(f.errText(), "good: ok");
+    try expectHas(f.errText(), "a.toml:4: task bad: run[0] 'relative' is not an absolute path");
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_usage, try e2.check());
+}
+
+test "an ordering cycle refuses its members" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "x"
+        \\after = ["y"]
+        \\run = ["/bin/true"]
+        \\[[task]]
+        \\name = "y"
+        \\after = ["x"]
+        \\run = ["/bin/true"]
+        \\[[task]]
+        \\name = "z"
+        \\run = ["/bin/true"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_usage, try e.run(.all));
+    try expectHas(f.errText(), "z: ok");
+    try expectHas(f.errText(), "ordering cycle");
+    try testing.expect(!has(f.errText(), "x: ok"));
+}
+
+test "a second instance gives up when the lock is held" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml", two_tasks);
+    try f.tmp.dir.createDirPath(testing.io, "var/lib/dksysconf");
+    const lock = try std.fmt.allocPrintSentinel(testing.allocator, "{s}/var/lib/dksysconf/lock", .{f.root}, 0);
+    defer testing.allocator.free(lock);
+    const fd: linux.fd_t = @intCast(linux.open(lock.ptr, .{ .ACCMODE = .RDWR, .CREAT = true }, 0o600));
+    defer _ = linux.close(fd);
+    try testing.expectEqual(@as(usize, 0), linux.flock(fd, 2 | 4));
+
+    var e = try f.engineFor(.{ .lock_wait_s = 0 });
+    try testing.expectEqual(engine.exit_failed, try e.run(.all));
+    try expectHas(f.errText(), "another instance is running");
+    try expectHas(f.errText(), "giving up");
+    const m = try f.read("marker");
+    defer testing.allocator.free(m);
+    try testing.expectEqual(@as(usize, 0), m.len);
+}
+
+test "list, status and show print what they should" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml", two_tasks);
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.list(true));
+    const first_pos = std.mem.indexOf(u8, f.out.written(), "first").?;
+    const second_pos = std.mem.indexOf(u8, f.out.written(), "second").?;
+    try testing.expect(first_pos < second_pos);
+    try expectHas(f.out.written(), "due (never run)");
+    try testing.expectEqual(engine.exit_ok, try e.show("second"));
+    try expectHas(f.out.written(), "after:       first");
+    try testing.expectEqual(engine.exit_usage, try e.show("nope"));
+}

@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! dksysconf: system setup after packages change. See ai/DKSYSCONF-SPEC.md.
+
 const std = @import("std");
+const build_options = @import("build_options");
 pub const rule = @import("rule.zig");
 pub const fsinfo = @import("fsinfo.zig");
 pub const order = @import("order.zig");
@@ -6,9 +10,195 @@ pub const loader = @import("loader.zig");
 pub const glob = @import("glob.zig");
 pub const state = @import("state.zig");
 pub const runner = @import("runner.zig");
+pub const engine = @import("engine.zig");
+test {
+    _ = @import("engine_test.zig");
+}
 
-pub fn main() !void {}
+const usage =
+    \\usage: dksysconf [--root DIR] [--no-chroot] [--dry-run] [--log FILE] COMMAND
+    \\
+    \\commands:
+    \\  list                    the tasks in the order they run, with their state
+    \\  status                  the state of every task, by name
+    \\  show NAME               one task: its rule, its state, what makes it due
+    \\  run NAME...             run those tasks
+    \\  run --all               run every task that is not disabled
+    \\  run --trigger DIR...    run the tasks whose `when` names one of the directories
+    \\  check                   say what is due or failed, change nothing; status 3 if something is
+    \\  help, version
+    \\
+    \\options:
+    \\  --root DIR              work on the system under DIR (default /)
+    \\  --no-chroot             run programs on the host, not inside DIR (for tests)
+    \\  --dry-run               print what would run; run and write nothing
+    \\  --log FILE              the log file (default /var/log/dksysconf.log inside the root)
+    \\
+    \\exit status: 0 ok, 1 a task failed, 2 usage or a rule error, 3 check found something
+    \\
+;
+
+const Command = enum { list, status, show, run, check, help, version };
+
+const Parsed = struct {
+    opts: engine.Options = .{},
+    command: Command = .help,
+    names: []const []const u8 = &.{},
+    all: bool = false,
+    trigger: bool = false,
+};
+
+const ParseError = error{ Usage, OutOfMemory };
+
+/// Reports a usage problem on `err` and returns error.Usage.
+fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Writer) (ParseError || std.Io.Writer.Error)!Parsed {
+    var p: Parsed = .{};
+    var have_command = false;
+    var names: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (std.mem.eql(u8, a, "--")) {
+            try err.writeAll("dksysconf: arguments for built-in tasks (`--`) are not supported yet\n");
+            return error.Usage;
+        } else if (std.mem.eql(u8, a, "--root") or std.mem.eql(u8, a, "--log")) {
+            i += 1;
+            if (i >= args.len) {
+                try err.print("dksysconf: {s} needs a value\n", .{a});
+                return error.Usage;
+            }
+            if (std.mem.eql(u8, a, "--root")) p.opts.root = args[i] else p.opts.log_path = args[i];
+        } else if (std.mem.startsWith(u8, a, "--root=")) {
+            p.opts.root = a["--root=".len..];
+        } else if (std.mem.startsWith(u8, a, "--log=")) {
+            p.opts.log_path = a["--log=".len..];
+        } else if (std.mem.eql(u8, a, "--no-chroot")) {
+            p.opts.no_chroot = true;
+        } else if (std.mem.eql(u8, a, "--dry-run")) {
+            p.opts.dry_run = true;
+        } else if (std.mem.eql(u8, a, "--all")) {
+            p.all = true;
+        } else if (std.mem.eql(u8, a, "--trigger")) {
+            p.trigger = true;
+        } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
+            p.command = .help;
+            have_command = true;
+        } else if (std.mem.eql(u8, a, "--version")) {
+            p.command = .version;
+            have_command = true;
+        } else if (std.mem.startsWith(u8, a, "-")) {
+            try err.print("dksysconf: unknown option '{s}'\n", .{a});
+            return error.Usage;
+        } else if (!have_command) {
+            p.command = std.meta.stringToEnum(Command, a) orelse {
+                try err.print("dksysconf: unknown command '{s}'\n", .{a});
+                return error.Usage;
+            };
+            have_command = true;
+        } else {
+            try names.append(arena, a);
+        }
+    }
+    p.names = names.items;
+    if (!have_command) {
+        try err.writeAll(usage);
+        return error.Usage;
+    }
+
+    const bad: ?[]const u8 = switch (p.command) {
+        .list, .status, .check => if (p.names.len > 0 or p.all or p.trigger) "takes no arguments" else null,
+        .show => if (p.names.len != 1 or p.all or p.trigger) "takes one task name" else null,
+        .run => blk: {
+            if (p.all and p.trigger) break :blk "--all and --trigger do not go together";
+            if (p.all and p.names.len > 0) break :blk "--all takes no names";
+            if (p.trigger and p.names.len == 0) break :blk "--trigger needs at least one directory";
+            if (!p.all and p.names.len == 0) break :blk "needs task names, --all, or --trigger DIR...";
+            break :blk null;
+        },
+        .help, .version => null,
+    };
+    if (bad) |why| {
+        try err.print("dksysconf: {t} {s}\n", .{ p.command, why });
+        return error.Usage;
+    }
+    return p;
+}
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+
+    var out_buf: [4096]u8 = undefined;
+    var err_buf: [1024]u8 = undefined;
+    var out_w = std.Io.File.stdout().writer(io, &out_buf);
+    var err_w = std.Io.File.stderr().writer(io, &err_buf);
+    const out = &out_w.interface;
+    const err = &err_w.interface;
+    defer out.flush() catch {};
+    defer err.flush() catch {};
+
+    const all_args = try init.minimal.args.toSlice(arena);
+    const args = try arena.alloc([]const u8, all_args.len -| 1);
+    for (all_args[@min(1, all_args.len)..], 0..) |a, i| args[i] = a;
+
+    const p = parseArgs(arena, args, err) catch |e| switch (e) {
+        error.Usage => return engine.exit_usage,
+        else => return e,
+    };
+
+    switch (p.command) {
+        .help => {
+            try out.writeAll(usage);
+            return engine.exit_ok;
+        },
+        .version => {
+            try out.print("dksysconf {s}\n", .{build_options.version});
+            return engine.exit_ok;
+        },
+        else => {},
+    }
+
+    var eng: engine.Engine = .{ .gpa = init.gpa, .arena = arena, .io = io, .opts = p.opts, .out = out, .err = err };
+    try eng.load();
+    // Stdout and stderr interleave: show what was printed so far before a task's own work.
+    return switch (p.command) {
+        .list => eng.list(true),
+        .status => eng.list(false),
+        .show => eng.show(p.names[0]),
+        .check => eng.check(),
+        .run => eng.run(if (p.all) .all else if (p.trigger) .{ .trigger = p.names } else .{ .names = p.names }),
+        .help, .version => unreachable,
+    };
+}
 
 test {
     std.testing.refAllDecls(@This());
+}
+
+test "argument parsing" {
+    var a = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer a.deinit();
+    var buf: [4096]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buf);
+
+    const p = try parseArgs(a.allocator(), &.{ "--root", "/mnt", "--dry-run", "run", "--trigger", "/usr/share/fonts", "/usr/share/icons/x" }, &w);
+    try std.testing.expectEqualStrings("/mnt", p.opts.root);
+    try std.testing.expect(p.opts.dry_run and p.trigger and !p.all);
+    try std.testing.expectEqual(@as(usize, 2), p.names.len);
+
+    const q = try parseArgs(a.allocator(), &.{ "run", "--all", "--no-chroot", "--log=/tmp/l" }, &w);
+    try std.testing.expect(q.all and q.opts.no_chroot);
+    try std.testing.expectEqualStrings("/tmp/l", q.opts.log_path.?);
+
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"run"}, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "run", "--all", "x" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "run", "--trigger" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"show"}, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "list", "x" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"frobnicate"}, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "list", "--bogus" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"--root"}, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "run", "x", "--", "arg" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{}, &w));
+    try std.testing.expectEqual(Command.version, (try parseArgs(a.allocator(), &.{"--version"}, &w)).command);
 }
