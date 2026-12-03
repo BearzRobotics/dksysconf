@@ -1,7 +1,7 @@
 .{
     .name = .dksysconf,
     .fingerprint = 0x106f22fff93dace9,
-    .version = "0.0.1",
+    .version = "0.1.0-rc.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .toml = .{

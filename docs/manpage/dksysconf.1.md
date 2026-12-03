@@ -189,7 +189,7 @@ dksysconf installs no signal handlers. Interrupting it ends it with the default 
 
 # COMPATIBILITY
 
-Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.0.1.
+Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.1.
 
 # LIMITATIONS
 
@@ -229,4 +229,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.0.1 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.1 (the `version` in *build.zig.zon*).
