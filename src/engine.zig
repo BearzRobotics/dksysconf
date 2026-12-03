@@ -14,11 +14,16 @@ const glob = @import("glob.zig");
 const state = @import("state.zig");
 const runner = @import("runner.zig");
 const fsinfo = @import("fsinfo.zig");
+const ensure = @import("ensure.zig");
+const rootfs = @import("rootfs.zig");
+const accounts = @import("accounts.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const linux = std.os.linux;
 
 pub const default_log = "/var/log/dksysconf.log";
+const setcap_path = "/usr/bin/setcap";
+const usermod_path = "/usr/bin/usermod";
 
 pub const Options = struct {
     /// The directory standing for `/`.
@@ -159,6 +164,17 @@ pub const Engine = struct {
         }
         if (task.online and !self.isRealRoot()) return .needs_running_system;
         if (task.dirs != .none and dirs.len == 0) return .nothing_to_do;
+        // The programs a path or member rule uses are implied needs (spec 4.1).
+        if (task.path) |ps| {
+            if (ps.caps != null and !fsinfo.exists(try glob.inRoot(self.arena, self.opts.root, setcap_path))) return .not_installed;
+            const fd = rootfs.openIn(self.opts.root, ps.path, .{ .ACCMODE = .RDONLY, .PATH = true }) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.NotFound => return .not_installed,
+                else => return null, // a link or an error: `inspect` says so when the task runs
+            };
+            runner.closeFd(fd);
+        }
+        if (task.member != null and !fsinfo.exists(try glob.inRoot(self.arena, self.opts.root, usermod_path))) return .not_installed;
         return null;
     }
 
@@ -254,6 +270,8 @@ pub const Engine = struct {
 
     /// One task: its invocations, its state. True if it succeeded.
     fn runTask(self: *Engine, task: rule.Task, dirs: []const []const u8, log_fd: linux.fd_t) (Allocator.Error || Io.Writer.Error)!bool {
+        if (task.path != null) return self.runPath(task, log_fd);
+        if (task.member != null) return self.runMember(task, log_fd);
         const base = task.run orelse {
             try self.err.print("{s}: FAILED (built-in task '{s}' is not implemented yet)\n", .{ task.name, task.builtin.? });
             return false;
@@ -278,15 +296,7 @@ pub const Engine = struct {
         var bad: ?runner.Outcome = null;
         var status: i32 = 0;
         for (calls.items) |argv| {
-            const header = try std.fmt.allocPrint(self.arena, "\n== {s}: {s} ==\n", .{ task.name, try std.mem.join(self.arena, " ", argv) });
-            writeAll(log_fd, header);
-            const out = try runner.run(self.arena, .{
-                .argv = argv,
-                .env = task.env,
-                .timeout_s = task.timeout,
-                .chroot = if (self.isRealRoot() or self.opts.no_chroot) null else self.opts.root,
-                .log_fd = log_fd,
-            });
+            const out = try self.invoke(task, argv, log_fd);
             const code = outcomeStatus(out);
             if (code != 0 and bad == null) {
                 bad = out;
@@ -294,12 +304,37 @@ pub const Engine = struct {
             }
         }
         const ok = bad == null;
-        // The time of the FINISH is what is recorded: most programs write their
-        // result into a directory they watch (glib-compile-schemas writes
-        // gschemas.compiled into the schemas directory), and a start time would
-        // make that task due forever. A change made by someone else while the task
-        // ran, or in the same few milliseconds (file times come from a coarse clock), is
-        // missed; with one instance per root and apk's own lock that does not happen.
+        try self.record(task, start_ns, ok, status);
+
+        if (ok) {
+            try self.err.print("{s}: ok\n", .{task.name});
+        } else {
+            try self.err.print("{s}: FAILED ({f}, see {s})\n", .{ task.name, OutcomeText{ .o = bad.?, .timeout = task.timeout }, self.logDisplay() });
+        }
+        return ok;
+    }
+
+    /// Start one program of a task, with its header in the log.
+    fn invoke(self: *Engine, task: rule.Task, argv: []const []const u8, log_fd: linux.fd_t) Allocator.Error!runner.Outcome {
+        const header = try std.fmt.allocPrint(self.arena, "\n== {s}: {s} ==\n", .{ task.name, try std.mem.join(self.arena, " ", argv) });
+        writeAll(log_fd, header);
+        return runner.run(self.arena, .{
+            .argv = argv,
+            .env = task.env,
+            .timeout_s = task.timeout,
+            .chroot = if (self.isRealRoot() or self.opts.no_chroot) null else self.opts.root,
+            .log_fd = log_fd,
+        });
+    }
+
+    /// Write the state file. The time of the FINISH is what is recorded: most
+    /// programs write their result into a directory they watch
+    /// (glib-compile-schemas writes gschemas.compiled into the schemas
+    /// directory), and a start time would make that task due forever. A change
+    /// made by someone else while the task ran, or in the same few milliseconds
+    /// (file times come from a coarse clock), is missed; with one instance per
+    /// root and apk's own lock that does not happen.
+    fn record(self: *Engine, task: rule.Task, start_ns: i64, ok: bool, status: i32) (Allocator.Error || Io.Writer.Error)!void {
         const end_ns = fsinfo.nowNs();
         const dur_ms: u64 = @intCast(@max(0, @divTrunc(end_ns - start_ns, std.time.ns_per_ms)));
         state.write(self.arena, self.io, self.opts.root, task.name, .{
@@ -308,13 +343,112 @@ pub const Engine = struct {
             .exit_status = status,
             .duration_ms = dur_ms,
         }) catch try self.err.print("{s}: warning: could not write its state file\n", .{task.name});
+    }
 
-        if (ok) {
-            try self.err.print("{s}: ok\n", .{task.name});
-        } else {
-            try self.err.print("{s}: FAILED ({f}, see {s})\n", .{ task.name, OutcomeText{ .o = bad.?, .timeout = task.timeout }, self.logDisplay() });
+    /// `[[path]]`: owner and group, then mode, then capabilities (spec 4.1).
+    fn runPath(self: *Engine, task: rule.Task, log_fd: linux.fd_t) (Allocator.Error || Io.Writer.Error)!bool {
+        const ps = task.path.?;
+        const start_ns = fsinfo.nowNs();
+        var fail: ?[]const u8 = null;
+        var fixed: []const u8 = "";
+        switch (try ensure.inspect(self.arena, self.opts.root, ps)) {
+            .missing => fail = "the path is missing",
+            .symlink => fail = "the path is a symbolic link; refused",
+            .fail => |m| fail = m,
+            .fine => {},
+            .wrong => |d| {
+                if (self.opts.dry_run) {
+                    try self.err.print("{s}: would fix {s}: {s}\n", .{ task.name, ps.path, d.what });
+                } else if (try ensure.apply(self.arena, self.opts.root, ps, d.wanted)) |m| {
+                    fail = m;
+                } else fixed = d.what;
+            },
         }
-        return ok;
+        var status: i32 = if (fail == null) 0 else 1;
+        if (fail == null) if (ps.caps) |caps| {
+            const argv: []const []const u8 = &.{ setcap_path, caps, ps.path };
+            if (self.opts.dry_run) {
+                try self.err.print("{s}: would run: {s} {s} {s}\n", .{ task.name, setcap_path, caps, ps.path });
+            } else {
+                const out = try self.invoke(task, argv, log_fd);
+                status = outcomeStatus(out);
+                if (status != 0) fail = try std.fmt.allocPrint(self.arena, "setcap: {f}, see {s}", .{ OutcomeText{ .o = out, .timeout = task.timeout }, self.logDisplay() });
+            }
+        };
+        return self.finishEnsure(task, start_ns, fail, status, if (fixed.len > 0) try std.fmt.allocPrint(self.arena, "fixed: {s}", .{fixed}) else "");
+    }
+
+    /// `[[member]]`: `usermod -a -G`, only when the user is not in the group yet.
+    fn runMember(self: *Engine, task: rule.Task, log_fd: linux.fd_t) (Allocator.Error || Io.Writer.Error)!bool {
+        const m = task.member.?;
+        const start_ns = fsinfo.nowNs();
+        var fail: ?[]const u8 = null;
+        var status: i32 = 0;
+        var note: []const u8 = "";
+        switch (try ensure.memberStatus(self.arena, self.opts.root, m.user, m.group)) {
+            .member => {},
+            .no_user => fail = try std.fmt.allocPrint(self.arena, "user '{s}' does not exist", .{m.user}),
+            .no_group => fail = try std.fmt.allocPrint(self.arena, "group '{s}' does not exist", .{m.group}),
+            .not_member => {
+                const argv: []const []const u8 = &.{ usermod_path, "-a", "-G", m.group, m.user };
+                if (self.opts.dry_run) {
+                    try self.err.print("{s}: would run: {s} -a -G {s} {s}\n", .{ task.name, usermod_path, m.group, m.user });
+                } else {
+                    const out = try self.invoke(task, argv, log_fd);
+                    status = outcomeStatus(out);
+                    if (status != 0) {
+                        fail = try std.fmt.allocPrint(self.arena, "usermod: {f}, see {s}", .{ OutcomeText{ .o = out, .timeout = task.timeout }, self.logDisplay() });
+                    } else note = try std.fmt.allocPrint(self.arena, "added {s} to {s}", .{ m.user, m.group });
+                }
+            },
+        }
+        if (fail != null and status == 0) status = 1;
+        return self.finishEnsure(task, start_ns, fail, status, note);
+    }
+
+    fn finishEnsure(self: *Engine, task: rule.Task, start_ns: i64, fail: ?[]const u8, status: i32, note: []const u8) (Allocator.Error || Io.Writer.Error)!bool {
+        if (self.opts.dry_run) {
+            if (fail) |m| try self.err.print("{s}: FAILED ({s})\n", .{ task.name, m });
+            return fail == null;
+        }
+        try self.record(task, start_ns, fail == null, status);
+        if (fail) |m| {
+            try self.err.print("{s}: FAILED ({s})\n", .{ task.name, m });
+        } else if (note.len > 0) {
+            try self.err.print("{s}: ok ({s})\n", .{ task.name, note });
+        } else try self.err.print("{s}: ok\n", .{task.name});
+        return fail == null;
+    }
+
+    /// The state of a path or member rule: what differs now (DKS-064).
+    fn viewEnsure(self: *Engine, t: rule.Task) Allocator.Error!View {
+        const root = self.opts.root;
+        if (t.member) |m| {
+            return switch (try ensure.memberStatus(self.arena, root, m.user, m.group)) {
+                .member => .{ .kind = .quiet, .label = "ok" },
+                .not_member => .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due ({s} is not in {s})", .{ m.user, m.group }) },
+                .no_user => .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due (user '{s}' does not exist)", .{m.user}) },
+                .no_group => .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due (group '{s}' does not exist)", .{m.group}) },
+            };
+        }
+        const ps = t.path.?;
+        switch (try ensure.inspect(self.arena, root, ps)) {
+            .missing => return .{ .kind = .skipped, .label = "skipped: not installed" },
+            .symlink => return .{ .kind = .due, .label = "due (the path is a symbolic link)" },
+            .fail => |m| return .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due ({s})", .{m}) },
+            .wrong => |d| return .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due ({s})", .{d.what}) },
+            .fine => {},
+        }
+        if (ps.caps == null) return .{ .kind = .quiet, .label = "ok" };
+        // Capabilities cannot be read back here; an upgrade replaces the file and drops them,
+        // so a file newer than the last good run, or no good run, is due.
+        const st = try state.read(self.gpa, self.arena, self.io, root, t.name);
+        if (st == null) return .{ .kind = .due, .label = "due (never run)" };
+        if (st.?.result != .ok) return .{ .kind = .due, .label = "due (failed last time)" };
+        if (ensure.mtimeNs(root, ps.path)) |m| if (m > st.?.last_run_ns) {
+            return .{ .kind = .due, .label = try std.fmt.allocPrint(self.arena, "due ({s} changed)", .{ps.path}) };
+        };
+        return .{ .kind = .quiet, .label = "ok" };
     }
 
     // ---- check, list, show ----
@@ -350,6 +484,7 @@ pub const Engine = struct {
                 why.text(),
             }) };
         }
+        if (t.path != null or t.member != null) return self.viewEnsure(t);
         const st = try state.read(self.gpa, self.arena, self.io, self.opts.root, t.name);
         const d = try state.due(self.arena, self.opts.root, t, st, dirs);
         return switch (d) {
@@ -394,6 +529,14 @@ pub const Engine = struct {
             try w.print("\n", .{});
         }
         if (t.builtin) |b| try w.print("builtin:     {s}\n", .{b});
+        if (t.path) |ps| {
+            try w.print("path:        {s}\n", .{ps.path});
+            if (ps.owner) |o| try w.print("owner:       {s}\n", .{o});
+            if (ps.group) |g| try w.print("group:       {s}\n", .{g});
+            if (ps.mode) |m| try w.print("mode:        {o:0>4}\n", .{m});
+            if (ps.caps) |c| try w.print("caps:        {s}\n", .{c});
+        }
+        if (t.member) |m| try w.print("member:      {s} in {s}\n", .{ m.user, m.group });
         try printList(w, "when", t.when);
         try printList(w, "watch", t.watch);
         try printList(w, "needs", t.needs);

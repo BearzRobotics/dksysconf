@@ -43,6 +43,16 @@
 - **DKS-041 (MUST):** The font cache task runs `fc-cache` for the font directories that changed (`/usr/share/fonts` and its subdirectories) when a font package is installed, updated or removed; the icon task runs `gtk-update-icon-cache` (gtk3's) once for each changed theme directory under `/usr/share/icons`.
 - **DKS-042 (MUST):** The `kernel-keep` task behaves as `packages/k/kernel-keep/files/kernel-keep` in the dkbuild repository does and passes the same tests (`tests/kernel-keep.sh`); the newest two kernels stay, the running kernel is never removed.
 - **DKS-043 (MUST NOT):** No task reinstalls the boot loader.
+- **DKS-044 (MUST):** No existing package changes for dksysconf: the `dksysconf` package declares every trigger directory the shipped rules name and has the one trigger script `dksysconf run --trigger "$@"`; rule files of other packages are for new packages only (spec section 7).
+
+## 5a. Phase 2: paths and members
+
+- **DKS-060 (MUST):** `[[path]]` and `[[member]]` are tasks (name, state, `after`, `before`, `needs`, `disabled`, `failure`); they have no `run`, `when`, `watch`, `dirs`, `env` or `online`. Unknown keys and a `[[path]]` with none of `owner`, `group`, `mode`, `caps` are errors.
+- **DKS-061 (MUST):** A path is opened inside the root without following symbolic links, including absolute links in the target (`RESOLVE_IN_ROOT`); a path that is a symbolic link is refused. Nothing outside the root is ever changed.
+- **DKS-062 (MUST):** Owner and group names are looked up in the root's `/etc/passwd` and `/etc/group` when the rule runs; numbers are taken as they are; an unknown name fails that task by name.
+- **DKS-063 (MUST):** Owner and group change before the mode; `caps` is applied last with `setcap` inside the root; a missing `setcap` or `usermod` skips the task ("not installed").
+- **DKS-064 (MUST):** `check` reports a path whose owner, group or mode differs from its rule, a `caps` path newer than its last good run, and a user who is not in the group; it changes nothing. Running a rule that is already satisfied changes nothing.
+- **DKS-065 (MUST NOT):** No task edits `/etc/passwd`, `/etc/group` or `/etc/shadow` itself; group membership is `usermod -a -G`.
 
 ## 6. Quality
 

@@ -26,8 +26,8 @@ safe to run again, work on another root (`--root`, for image builds and the inst
 
 The tool is gtk3's: the gtk4 package deletes its own `gtk4-update-icon-cache` (recipe, "provided by gtk3") and adwaita-icon-theme patches out its own cache update, so nothing else makes these caches.
 
-The two new ones (font and icon caches) are due whenever *any* package puts files in those directories: apk calls the trigger of the package that declares it (`fontconfig`, `gtk4`) with the
-directories that changed, so a font or icon package needs no script of its own. The icon task runs once for each changed theme directory (a rule key, `dirs = "each"`, spec section 4). To check
+The two new ones (font and icon caches) are due whenever *any* package puts files in those directories: apk calls the trigger of the package that declares it (the `dksysconf` package declares them all, see below) with the
+directories that changed, so a font or icon package needs no script of its own and `fontconfig` and `gtk4` need no change. The icon task runs once for each changed theme directory (a rule key, `dirs = "each"`, spec section 4). To check
 when it is first tested: that GTK 4 reads the cache `gtk-update-icon-cache` (gtk3's tool) writes, and that `fc-cache` is quick enough to run after every font package.
 
 ## B. Accounts and groups
@@ -65,14 +65,21 @@ owner. Also here: file capabilities (`setcap`: `collabora-online`, `wireshark`),
 Install or remove packages, write configuration people own (it may append, as dklilo's `--add-missing` does, but never rewrite), reinstall the boot loader, or restart services
 (it may print that a restart is needed).
 
-## Packages that change when the tool exists (dkbuild side)
+## Packages: none change (decided 2026-12-02, with the dkbuild session)
 
-`fontconfig` and `gtk4` get `triggers` and the standard trigger script (`dksysconf run --trigger`); the 10 packages that have their own trigger script today switch to it; the 26 post-install
-scripts that only create a directory become `[[path]]` rules; `sd-tools` keeps its programs. These recipe changes are made in the dkbuild repository when `dksysconf` is built.
+A recipe's hash in dkbuild covers `scripts/`, so editing any package's trigger or install script rebuilds it and everything above it (glib alone sits under most of the tree). So:
+
+- the `dksysconf` package declares every trigger directory (group A above, `/usr/lib/sysusers.d`, `/usr/lib/tmpfiles.d`) and has the one trigger script, `dksysconf run --trigger "$@"`; it ships the rule files;
+- the 10 packages that have their own trigger script keep it (running a task twice is harmless) and drop it only when they are rebuilt for another reason;
+- `fontconfig` and `gtk4` are not touched: the font and icon caches are triggered by the `dksysconf` package's declarations;
+- rules shipped by a package are for new packages; the 26 directory-only post-install scripts are converted opportunistically, never as a wave; for existing packages `dksysconf check` and the `[[path]]` rules (owner, mode, capabilities, setuid) cover the gap with no recipe change;
+- `sd-tools` keeps its programs.
+
+No package or apk change is made until a prototype works.
 
 ## Open questions
 
 1. Which tasks are rules in a TOML file and which are built into the program (kernel retention needs real logic; most of A is "run this program when that directory changes").
-2. How the rules reach apk's triggers: one trigger per package that names `dksysconf run --trigger <directory>`, or one trigger on `/usr/lib/dksysconf/rules.d`.
+2. How the rules reach apk's triggers: **decided**: the `dksysconf` package declares all the directories (see above). Open: keeping that list in step with `rules.d/` (spec section 11, item 6).
 3. Whether the installer calls `dksysconf run --all --root /target` once instead of every package running its trigger in the chroot.
 4. Ordering and failures: a failed task must not stop the others or the upgrade; it is logged by name and `dksysconf run <name>` retries it.

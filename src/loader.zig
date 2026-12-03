@@ -43,11 +43,11 @@ pub fn load(gpa: Allocator, arena: Allocator, io: Io, root: []const u8, opts: Op
     for (pkg) |t| try merged.append(arena, t);
     for (adm) |t| {
         if (indexOf(merged.items, t.name)) |i| {
-            if (t.run == null and t.builtin == null) {
+            if (!rule.hasAction(t)) {
                 // A bare `disabled = true`: keep what the package defined.
                 merged.items[i].disabled = t.disabled;
             } else merged.items[i] = t;
-        } else if (t.run == null and t.builtin == null) {
+        } else if (!rule.hasAction(t)) {
             try issues.append(arena, .{
                 .file = t.file,
                 .line = t.line,

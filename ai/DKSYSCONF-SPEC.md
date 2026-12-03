@@ -74,8 +74,43 @@ builtin = "kernel-keep"                           # a task the program implement
 ```
 
 Validation: unknown keys, a task with both or neither of `run` and `builtin`, an unknown `builtin`, a non-absolute `run[0]`, a name used twice in one directory and ordering cycles are
-errors reported with the file and the line of the task's `[[task]]` header (toml-zig keeps no line for single keys; a syntax error carries its own line and column); `list` and `check` report them, `run` refuses only the tasks involved. Later kinds (phase 2, section 9): `[[path]]` (directory, owner, group,
-mode, capabilities: what 26 post-install scripts and `setcap` do by hand), `[[member]]` (a user in a group).
+errors reported with the file and the line of the task's `[[task]]` header (toml-zig keeps no line for single keys; a syntax error carries its own line and column); `list` and `check` report them, `run` refuses only the tasks involved.
+
+### 4.1 Rules that are not programs: `[[path]]` and `[[member]]` (phase 2)
+
+Decided 2026-12-02. These fill the gaps `sd-tmpfiles` leaves; they do not create directories (109 recipes already ship `tmpfiles.d` files and the `tmpfiles` task runs them).
+A path or member rule is a task like any other: it has a `name` (unique among all tasks), a state file, and the keys `description`, `after`, `before`, `needs`, `disabled` and `failure`,
+and it shows up in `list`, `show`, `run` and `check`. It has no `run`, `when`, `watch`, `dirs`, `env` or `online`.
+
+```toml
+[[path]]
+name  = "dbus-launch-helper"
+path  = "/usr/libexec/dbus-daemon-launch-helper"   # must exist, or the rule is "skipped (not installed)"; never a symbolic link
+owner = "root"                                     # a name or a number; names are looked up in the root's /etc/passwd when the rule runs
+group = "messagebus"                               # a name or a number (the root's /etc/group)
+mode  = "4750"                                     # octal digits, 3 or 4 of them (the setuid, setgid and sticky bits are the 4th)
+caps  = "cap_net_raw,cap_net_admin+eip"            # optional: file capabilities, as setcap(8) takes them
+after = ["sysusers"]                               # the group may be created by an earlier task
+
+[[member]]
+name  = "libvirt-member"
+user  = "qemu"
+group = "kvm"
+needs = ["/usr/bin/usermod"]
+```
+
+- **owner, group, mode, caps** are each optional, but a `[[path]]` has at least one. A key that is absent is left as it is.
+- **Applying** a path rule opens the path inside the root without following any symbolic link (`openat2` with `RESOLVE_IN_ROOT`, so even an absolute link in the target cannot
+  lead out of it), then changes owner and group first and the mode after (changing the owner clears the setuid bits), and runs `setcap` last, inside the root, for `caps`.
+  A path that is itself a symbolic link is refused. Names are resolved at that moment, not when the rule is loaded, because `sysusers` may have created the account in the same run.
+  A number is taken as it is. A name that does not exist fails the task with a message naming it.
+- **Due:** a path rule is due when its owner, group or mode differs from the rule (`check` says which: "owner is 0:0, want 120:120"), or, with `caps`, when the file is newer than the last good
+  run (an upgrade replaces the file and drops its capabilities) or the task never ran. The state of the last run does not otherwise matter: this is what repairing means.
+- **`caps` needs `setcap`:** `/usr/bin/setcap` is an implied `needs`; if it is missing the task is skipped, not failed.
+- **A member rule** runs `usermod -a -G GROUP USER` inside the root, unless the user is already in the group (a supplementary member in `/etc/group`, or the primary group in `/etc/passwd`),
+  so it is safe to repeat. `/usr/bin/usermod` is an implied `needs`. A user or group that does not exist fails the task with a message naming it. Due: the user is not in the group.
+- **No direct edit of `/etc/group`** in this phase. It is state the shadow tools own (locking, `/etc/gshadow`, labels); where `usermod` is not installed the task is skipped.
+  A fallback for minimal roots may come later, with the locking.
 
 ## 5. Commands
 
@@ -112,9 +147,17 @@ skipped for a stated reason; 1 a task failed (the others still ran); 2 usage or 
 
 ## 7. Integration
 
-- **apk:** a package keeps its `triggers = [...]`; its `trigger` script is `command -v dksysconf >/dev/null 2>&1 && exec dksysconf run --trigger "$@"; exit 0`
-  (dkbuild gives packages that script; the dksysconf package is a dependency of those that need it). Install and upgrade scripts that set up accounts, directories or
-  permissions become rules; scripts that must run at one moment of a transaction (the kernel's stash before an upgrade) call a built-in task with arguments.
+- **apk (decided 2026-12-02, with the dkbuild session): no existing package changes.** In dkbuild a recipe's hash covers `patches/`, `files/` and `scripts/`, so editing any package's trigger
+  or install script rebuilds it and everything that depends on it (glib alone sits under most of the tree). Therefore:
+  1. **The `dksysconf` package itself declares every trigger directory** the shipped rules name (`/usr/share/glib-2.0/schemas`, `/usr/share/mime/packages`, `/usr/share/applications`,
+     `/usr/lib/gio/modules`, `/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders`, `/usr/lib/udev/hwdb.d`, `/etc/udev/hwdb.d`, `/usr/lib/modules/*/extra`, `/usr/share/fonts`, `/usr/share/fonts/*`,
+     `/usr/share/icons/*`, the GHC and VLC ones, `/usr/lib/sysusers.d`, `/usr/lib/tmpfiles.d`, ...) and has one trigger script: `dksysconf run --trigger "$@"`. An apk trigger belongs to the
+     package that owns the script and fires when any package installs files into the directory, so no other package has to change. dkbuild does not generate a trigger script for other packages.
+  2. **The `dksysconf` package ships the rule files** for the existing cache tasks (group A of `docs/tasks.md`), including the new font and icon caches.
+  3. **Packages keep their old trigger scripts.** A task run twice is harmless (every task is safe to run again, DKS-024). A package drops its script only when it is rebuilt for some other reason.
+  4. **Rules shipped by individual packages are for new packages only.** Converting the 26 scripts that only create a directory is opportunistic, never a wave; for existing packages `check` and
+     the gap-filling `[[path]]` rules (section 4.1) cover owner, mode, capabilities and setuid with no recipe change.
+  No package or apk change is made by this project until a prototype works. The program only needs `dksysconf` in the image for the triggers to do anything: where it is missing, nothing runs.
 - **Image builds (dkbuild) and the installer:** after the packages are in place, `dksysconf run --all --root DIR` once. During a bootstrap, when dksysconf is not installed yet,
   the trigger scripts do nothing silently; this one run makes the system consistent. The installer (dkinstaller) calls it once on `/target` after the extra packages and before
   the boot loader step; a failure is reported to the user and does not stop the install (docs/requests-2026-12-01-dkinstaller-dklilo.md in the dkbuild repository).
@@ -134,9 +177,9 @@ Only what cannot be "run this program when that directory changes".
 ## 9. Phases
 
 1. **Phase 1:** the program with `list`, `show`, `run`, `check`, the rule format, state and the log; rule files for the 13 database and cache tasks of `docs/tasks.md` (A: the 11 that exist as triggers or scripts today, and the font and icon caches) and for `sd-sysusers` and `sd-tmpfiles`;
-   the `kernel-keep` shell script run by a rule. Packages switch their triggers to `dksysconf run --trigger`.
-2. **Phase 2:** the built-in `kernel-keep` (the shell script retired); `[[path]]` and `[[member]]` rules replace the mkdir/chown/chmod/setcap/usermod scripts (26 post-install scripts only create a
-   directory), and `check` reports a wrong owner or mode.
+   the `kernel-keep` shell script run by a rule. The `dksysconf` package declares the trigger directories itself and ships these rule files (section 7); no other package changes.
+2. **Phase 2:** `[[path]]` and `[[member]]` (section 4.1: owner, mode, setuid and capability repair, and group membership; `check` reports a wrong owner or mode), then the built-in `kernel-keep`
+   (the shell script retired). Replacing the 26 post-install scripts that only create a directory is later, one package at a time, and needs no change to this tool.
 3. **Phase 3:** first-boot tasks, the installed-system initramfs, GRUB and systemd-boot configuration when those loaders are in use.
 
 ## 10. Build, packaging and acceptance
@@ -160,3 +203,4 @@ Decided:
 Open:
 
 5. Where the first-boot tasks live and what triggers them (a dinit service that runs `dksysconf run --all` once): phase 3.
+6. How the trigger list of the `dksysconf` package stays in step with `rules.d/`: a recipe lists the directories literally (apk triggers are static), so a command that prints the union of the `when` directories (`dksysconf triggers`?) could feed or test that list. Not decided; not built.

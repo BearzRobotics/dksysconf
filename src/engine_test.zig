@@ -466,7 +466,7 @@ test "the examples in dksysconf.rule(5) are valid rules" {
             try block.append(a, '\n');
             continue;
         }
-        if (std.mem.startsWith(u8, block.items, "[[task]]")) {
+        if (std.mem.startsWith(u8, block.items, "[[task]]") or std.mem.startsWith(u8, block.items, "[[path]]") or std.mem.startsWith(u8, block.items, "[[member]]")) {
             examples += 1;
             try rule.parseText(testing.allocator, a, block.items, "example", &result);
         }
@@ -475,5 +475,217 @@ test "the examples in dksysconf.rule(5) are valid rules" {
     }
     for (result.issues.items) |i| std.debug.print("example {d}: {s}\n", .{ i.line, i.message });
     try testing.expectEqual(@as(usize, 0), result.issues.items.len);
-    try testing.expect(examples >= 5);
+    try testing.expect(examples >= 8);
+}
+
+// ---- [[path]] and [[member]] (spec 4.1) ----
+// These tests never reach a live `setcap` or `usermod`: with `no_chroot` they would run the host's.
+
+fn accountFiles(f: *Fixture) !void {
+    const a = f.arena.allocator();
+    const passwd = try std.fmt.allocPrint(a, "me:x:{d}:{d}::/:/bin/sh\nqemu:x:130:130::/:/bin/false\nroot:x:0:0::/:/bin/sh\n", .{ linux.getuid(), linux.getgid() });
+    try f.file("etc/passwd", passwd);
+    const group = try std.fmt.allocPrint(a, "mygroup:x:{d}:me\nkvm:x:36:qemu\nwheel:x:10:\n", .{linux.getgid()});
+    try f.file("etc/group", group);
+}
+
+fn modeOf(f: *Fixture, rel: []const u8) !u16 {
+    const full = try std.fmt.allocPrint(f.arena.allocator(), "{s}/{s}", .{ f.root, rel });
+    return (try fsinfo.stat(full, true)).mode;
+}
+
+test "path: check reports a wrong mode, run fixes it, check is quiet, a second run changes nothing" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.file("usr/libexec/helper", "x");
+    try f.chmod("/usr/libexec/helper", 0o755);
+    try f.rules("p.toml",
+        \\[[path]]
+        \\name = "helper"
+        \\path = "/usr/libexec/helper"
+        \\owner = "me"
+        \\group = "mygroup"
+        \\mode = "4750"
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e.check());
+    try expectHas(f.out.written(), "helper: due (mode is 0755, want 4750)");
+
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.run(.all));
+    try expectHas(f.errText(), "helper: ok (fixed: mode is 0755, want 4750)");
+    try testing.expectEqual(@as(u16, 0o4750), try modeOf(f, "usr/libexec/helper"));
+
+    var e3 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e3.check());
+    // repair means: someone changes it back (an upgrade), check sees it, run fixes it again
+    try f.chmod("/usr/libexec/helper", 0o777);
+    var e4 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e4.check());
+    try testing.expectEqual(engine.exit_ok, try e4.run(.all));
+    try testing.expectEqual(@as(u16, 0o4750), try modeOf(f, "usr/libexec/helper"));
+    // already right: ok with no "fixed"
+    f.err.clearRetainingCapacity();
+    var e5 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e5.run(.all));
+    try expectHas(f.errText(), "helper: ok\n");
+}
+
+test "path: dry run changes nothing; missing is skipped; a link and an unknown user fail" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.file("usr/bin/tool", "x");
+    try f.chmod("/usr/bin/tool", 0o755);
+    try f.file("usr/bin/real", "x");
+    try f.tmp.dir.symLink(testing.io, "real", "usr/bin/link", .{});
+    const real_before = try modeOf(f, "usr/bin/real");
+    try f.rules("p.toml",
+        \\[[path]]
+        \\name = "a-dry"
+        \\path = "/usr/bin/tool"
+        \\mode = "0700"
+        \\[[path]]
+        \\name = "b-missing"
+        \\path = "/usr/bin/not-there"
+        \\mode = "0700"
+        \\[[path]]
+        \\name = "c-link"
+        \\path = "/usr/bin/link"
+        \\mode = "0700"
+        \\[[path]]
+        \\name = "d-ghost"
+        \\path = "/usr/bin/real"
+        \\owner = "ghost"
+        \\
+    );
+    var d = try f.engineFor(.{ .dry_run = true });
+    _ = try d.run(.all);
+    try expectHas(f.errText(), "a-dry: would fix /usr/bin/tool: mode is 0755, want 0700");
+    try testing.expectEqual(@as(u16, 0o755), try modeOf(f, "usr/bin/tool"));
+
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_failed, try e.run(.all));
+    try expectHas(f.errText(), "b-missing: skipped (not installed)");
+    try expectHas(f.errText(), "c-link: FAILED (the path is a symbolic link; refused)");
+    try expectHas(f.errText(), "d-ghost: FAILED (user 'ghost' does not exist)");
+    try testing.expectEqual(@as(u16, 0o700), try modeOf(f, "usr/bin/tool"));
+    try testing.expectEqual(real_before, try modeOf(f, "usr/bin/real")); // untouched by the failed rule
+}
+
+test "path: an absolute link in the target does not lead out of it" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.file("etc/hostname-copy", "x");
+    try f.chmod("/etc/hostname-copy", 0o644);
+    // <root>/shortcut -> /etc  (absolute: inside the target it means <root>/etc)
+    try f.tmp.dir.symLink(testing.io, "/etc", "shortcut", .{});
+    try f.rules("p.toml",
+        \\[[path]]
+        \\name = "through-link"
+        \\path = "/shortcut/hostname-copy"
+        \\mode = "0600"
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try testing.expectEqual(@as(u16, 0o600), try modeOf(f, "etc/hostname-copy"));
+}
+
+test "path with caps: setcap is an implied need; dry run says what it would run; check wants a first run" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.file("usr/bin/ping", "x");
+    try f.chmod("/usr/bin/ping", 0o755);
+    try f.rules("p.toml",
+        \\[[path]]
+        \\name = "ping-caps"
+        \\path = "/usr/bin/ping"
+        \\caps = "cap_net_raw+ep"
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all)); // no setcap in the root: skipped
+    try expectHas(f.errText(), "ping-caps: skipped (not installed)");
+
+    try f.file("usr/bin/setcap", "stub");
+    try f.chmod("/usr/bin/setcap", 0o755);
+    var d = try f.engineFor(.{ .dry_run = true });
+    try testing.expectEqual(engine.exit_ok, try d.run(.all));
+    try expectHas(f.errText(), "ping-caps: would run: /usr/bin/setcap cap_net_raw+ep /usr/bin/ping");
+    var c = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try c.check());
+    try expectHas(f.out.written(), "ping-caps: due (never run)");
+}
+
+test "member: already in the group is ok; unknown user or group fails; no usermod is skipped" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.rules("m.toml",
+        \\[[member]]
+        \\name = "a-already"
+        \\user = "qemu"
+        \\group = "kvm"
+        \\[[member]]
+        \\name = "b-ghost-user"
+        \\user = "ghost"
+        \\group = "kvm"
+        \\[[member]]
+        \\name = "c-ghost-group"
+        \\user = "qemu"
+        \\group = "ghosts"
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try expectHas(f.errText(), "a-already: skipped (not installed)"); // no usermod in the root yet
+
+    try f.file("usr/bin/usermod", "stub");
+    try f.chmod("/usr/bin/usermod", 0o755);
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_failed, try e2.run(.all));
+    try expectHas(f.errText(), "a-already: ok\n");
+    try expectHas(f.errText(), "b-ghost-user: FAILED (user 'ghost' does not exist)");
+    try expectHas(f.errText(), "c-ghost-group: FAILED (group 'ghosts' does not exist)");
+}
+
+test "member: check says who is missing; dry run prints the usermod call" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.file("usr/bin/usermod", "stub");
+    try f.chmod("/usr/bin/usermod", 0o755);
+    try f.rules("m.toml",
+        \\[[member]]
+        \\name = "me-in-kvm"
+        \\user = "me"
+        \\group = "kvm"
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_due, try e.check());
+    try expectHas(f.out.written(), "me-in-kvm: due (me is not in kvm)");
+    var d = try f.engineFor(.{ .dry_run = true });
+    try testing.expectEqual(engine.exit_ok, try d.run(.all));
+    try expectHas(f.errText(), "me-in-kvm: would run: /usr/bin/usermod -a -G kvm me");
+}
+
+test "an /etc override can switch a path rule off" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.file("usr/bin/tool", "x");
+    try f.chmod("/usr/bin/tool", 0o755);
+    try f.rules("p.toml", "[[path]]\nname = \"tool\"\npath = \"/usr/bin/tool\"\nmode = \"0700\"\n");
+    try f.tmp.dir.createDirPath(testing.io, "etc/dksysconf/rules.d");
+    try f.chmod("/etc/dksysconf/rules.d", 0o755);
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "etc/dksysconf/rules.d/off.toml", .data = "[[path]]\nname = \"tool\"\ndisabled = true\n" });
+    try f.chmod("/etc/dksysconf/rules.d/off.toml", 0o644);
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try expectHas(f.errText(), "tool: skipped (disabled)");
+    try testing.expectEqual(@as(u16, 0o755), try modeOf(f, "usr/bin/tool"));
 }

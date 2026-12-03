@@ -10,6 +10,9 @@ pub const loader = @import("loader.zig");
 pub const glob = @import("glob.zig");
 pub const state = @import("state.zig");
 pub const runner = @import("runner.zig");
+pub const accounts = @import("accounts.zig");
+pub const rootfs = @import("rootfs.zig");
+pub const ensure = @import("ensure.zig");
 pub const engine = @import("engine.zig");
 test {
     _ = @import("engine_test.zig");

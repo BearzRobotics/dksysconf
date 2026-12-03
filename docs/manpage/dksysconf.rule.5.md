@@ -12,7 +12,7 @@ dksysconf.rule - the rule files that tell dksysconf(1) which setup tasks exist
 
 A rule file is a TOML document (TOML 1.1) with one or more **[[task]]** tables. Each task names a program to run, and says when it is due, what must come before it and what it needs. Packages ship rule files in */usr/lib/dksysconf/rules.d/*; the administrator overrides or disables them in */etc/dksysconf/rules.d/*. Both directories are read inside the root given to **dksysconf --root**.
 
-This page describes the format that exists. Rules for directories, owners and group membership (**[[path]]**, **[[member]]**) are planned and are not accepted: they are an unknown top-level key and an error.
+A file may also hold **[[path]]** tables (repair the owner, mode or capabilities of an existing path) and **[[member]]** tables (put a user in a group). They are tasks too, and are described after the keys of **[[task]]**.
 
 # CONVENTIONS
 
@@ -65,9 +65,56 @@ Tasks run in a topological order of **after** and **before**; tasks with no orde
 
 Validation
 
-Errors are reported as **FILE:LINE: MESSAGE**, where LINE is the line of the task's **[[task]]** header (a TOML syntax error reports its own line). An error refuses only the task it belongs to (or the whole file, for a syntax error). Unknown keys, a wrong type, a bad name, a relative **run[0]** or path, an unknown **builtin**, both or neither of **run** and **builtin**, a **timeout** out of range, **dirs** without **when**, a name used twice in one directory (both are refused), and an unknown top-level key are all errors. **dksysconf** reports them and exits with status 2 after running what it could.
+Errors are reported as **FILE:LINE: MESSAGE**, where LINE is the line of the task's **[[task]]** header (a TOML syntax error reports its own line). An error refuses only the task it belongs to (or the whole file, for a syntax error). Unknown keys (each kind has its own list), a wrong type, a bad name, a relative **run[0]** or path, an unknown **builtin**, both or neither of **run** and **builtin**, a **timeout** out of range, **dirs** without **when**, a name used twice in one directory (both are refused), and an unknown top-level key are all errors. **dksysconf** reports them and exits with status 2 after running what it could.
+
+Keys of a **[[path]]**
+
+A path rule fills a gap that **sd-tmpfiles** leaves: it repairs a path that exists, and never creates one. It has the keys **name**, **description**, **after**, **before**, **needs**, **disabled** and **failure** as above, and no **run**, **when**, **watch**, **dirs**, **env**, **online** or **timeout**.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| **path** | string | required | Absolute path inside the root. If it does not exist the task is skipped (**not installed**). A symbolic link is refused. |
+| **owner** | string | unchanged | A user name or a number. Names are looked up in the root's */etc/passwd* when the rule runs (so an earlier task may have created the account). A name that does not exist fails the task. |
+| **group** | string | unchanged | A group name or number, looked up in the root's */etc/group*. |
+| **mode** | string | unchanged | Three or four octal digits, for example **"0750"** or **"4750"** (setuid, setgid and sticky are the fourth digit). A TOML integer is an error. |
+| **caps** | string | none | File capabilities as **setcap**(8) takes them, for example **"cap_net_raw+ep"**. Needs */usr/bin/setcap* in the root, or the task is skipped. |
+
+At least one of **owner**, **group**, **mode** and **caps** is required. The path is opened inside the root without following any link (an absolute link in the target leads to the target's own file, never to the host's). The owner and group are changed first, then the mode, then **setcap** runs. A rule that is already satisfied changes nothing. **check** lists a path whose owner, group or mode differs ("mode is 0755, want 4750"); for **caps**, which cannot be read back, a path is due when it never ran, failed last time, or the file is newer than the last good run (an upgrade replaces the file and drops its capabilities).
+
+Keys of a **[[member]]**
+
+Same common keys as a path rule.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| **user** | string | required | The user. |
+| **group** | string | required | The group the user must be in. |
+
+If the user is not yet in the group (listed in */etc/group*, or the group is the user's primary group), the task runs **usermod -a -G** *GROUP* *USER* inside the root; otherwise it does nothing. Needs */usr/bin/usermod* in the root, or the task is skipped. A user or group that does not exist fails the task. dksysconf does not edit */etc/group* itself.
 
 # EXAMPLES
+
+Repair a setuid helper and give a program a capability:
+
+    [[path]]
+    name  = "dbus-launch-helper"
+    path  = "/usr/libexec/dbus-daemon-launch-helper"
+    owner = "root"
+    group = "messagebus"
+    mode  = "4750"
+    after = ["sysusers"]
+
+    [[path]]
+    name = "dumpcap-caps"
+    path = "/usr/bin/dumpcap"
+    caps = "cap_net_raw,cap_net_admin+eip"
+
+Put a user in a group:
+
+    [[member]]
+    name  = "qemu-in-kvm"
+    user  = "qemu"
+    group = "kvm"
 
 A program run when a directory changes, with a file it needs:
 
@@ -117,7 +164,7 @@ Replace a packaged task's timeout, in the same place (the whole task is replaced
 
 # SECURITY CONSIDERATIONS
 
-Rules run as root; see **dksysconf**(1). A rule can name any program, including */bin/sh* with a script argument, and dksysconf will run it as written. Review rule files as you would a package script.
+Rules run as root; see **dksysconf**(1). A rule can name any program, including */bin/sh* with a script argument, and dksysconf will run it as written. A path rule changes the owner and mode of files as root: keep **path** to files the rule's package owns. Review rule files as you would a package script.
 
 # COMPATIBILITY
 

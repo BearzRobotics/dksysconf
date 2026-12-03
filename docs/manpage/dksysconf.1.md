@@ -51,7 +51,7 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 : Run the tasks whose **when** patterns match one of the directories (what apk's trigger scripts call). A task with **dirs** gets only the matching directories that exist (and, under */usr/share/icons/*, that have an *index.theme*); if none is left it is skipped ("nothing to do"). A directory no task names is not an error.
 
 **check**
-: Say which tasks are due or failed last time, one line each on standard output, without running or writing anything. A task that is skipped (its program is not installed, it is disabled, it needs a running system, or it has nothing to do) is not due.
+: Say which tasks are due or failed last time, including a path whose owner or mode differs from its rule and a user who is not in a group, one line each on standard output, without running or writing anything. A task that is skipped (its program is not installed, it is disabled, it needs a running system, or it has nothing to do) is not due.
 
 **help**, **version**
 : Print the usage (standard output) or the version.
@@ -196,7 +196,7 @@ Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**
 - Tasks run one at a time, in order.
 - A change made in the same few milliseconds as the end of a run is not noticed (file times come from a coarse clock).
 - Running under **--root** with a real **chroot** has not been tested as root yet; the tests use **--no-chroot**.
-- Rules for directories, owners, modes and group membership (**[[path]]**, **[[member]]**) are planned and do not exist.
+- **[[path]]** rules repair existing paths and never create one; **[[member]]** rules use **usermod** and never edit */etc/group*. A live **setcap** or **usermod** run, like **chroot**, has not been tested as root.
 
 # CAVEATS
 
