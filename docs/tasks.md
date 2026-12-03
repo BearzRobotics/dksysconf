@@ -1,0 +1,68 @@
+# What dksysconf should handle
+
+Drawn from the dkbuild repository on 2026-12-02: 54 packages have install scripts (42 `post-install`, 23 `pre-install`, 10 `trigger`, 10 `post-upgrade`, 4 `post-deinstall`,
+2 `pre-upgrade`), 89 recipes ship `sysusers.d` files and 109 `tmpfiles.d` files. Counts are from grepping the scripts; they say where the work is, not how much each costs.
+
+A task is a program to run, a reason to run it (a directory that changed, an event, or "always"), what must run first, and whether it is safe to run again. Every task must be
+safe to run again, work on another root (`--root`, for image builds and the installer's target) and skip what needs a running system.
+
+## A. Databases and caches that programs read (rerun when the files they are built from change)
+
+| Task | Runs | Today | Comes from |
+|---|---|---|---|
+| Kernel module index | `depmod -a <release>` for each installed kernel | trigger of `linux` and `linux-lts` (when a package adds modules) | `/usr/lib/modules/*/extra` |
+| GLib settings schemas | `glib-compile-schemas` | trigger of `glib` | `/usr/share/glib-2.0/schemas` |
+| GIO modules | `gio-querymodules` | trigger of `glib` | `/usr/lib/gio/modules` |
+| MIME database | `update-mime-database` | trigger of `shared-mime-info` | `/usr/share/mime/packages` |
+| Desktop file database | `update-desktop-database` | trigger of `desktop-file-utils` | `/usr/share/applications` |
+| Image loader cache | `gdk-pixbuf-query-loaders --update-cache` | trigger of `webp-pixbuf-loader` | `/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders` |
+| Hardware database | `udevadm hwdb --update` | trigger of `eudev` | `/usr/lib/udev/hwdb.d`, `/etc/udev/hwdb.d` |
+| GHC package database | `ghc-pkg recache` | trigger of `xmonad` | `/usr/lib/ghc-*/lib/package.conf.d` |
+| VLC plugin cache | `vlc-cache-gen` | trigger of `vlc` | `/usr/lib/vlc/plugins` |
+| TeX databases and formats | `mktexlsr`, `updmap-sys`, `fmtutil-sys`, `texlinks` | post-install of `texlive-basic` and one more | the TeX trees |
+| SELinux policy | `semodule` | post-install of `selinux-policy-targeted` | the policy modules |
+
+Candidates not done today (measure first): font cache (`fc-cache`) and icon theme caches (`gtk-update-icon-cache`); programs build or live without them, so a task would only save
+the first start.
+
+## B. Accounts and groups
+
+- System users and groups from `sysusers.d` (85 files in 89 recipes): today `sd-tools`' trigger runs `sd-sysusers` when `/usr/lib/sysusers.d` changes. A task would call the same
+  program (reuse, not reimplementation) and report what it created.
+- Adding users to groups (`usermod`: `libvirt`, `nginx`, `qemu`): a rule, not a script.
+- The groups the installer gives the first user (`wheel`, `video`, `render`) are the installer's, not this tool's.
+
+## C. Directories, files and permissions (the largest group: `mkdir` 59, `chown` 68, `chmod` 74 in the scripts)
+
+26 post-install scripts only create a state directory and set its owner and mode, which is what `tmpfiles.d` describes (109 recipes already ship `tmpfiles.d` files and `sd-tools`'
+trigger runs `sd-tmpfiles`). Moving the rest to declarative rules makes the scripts disappear and the work repairable: `dksysconf check` can say which directory has the wrong
+owner. Also here: file capabilities (`setcap`: `collabora-online`, `wireshark`), setuid helpers (`dbus-daemon-launch-helper` in `dbus`), and `coolwsd-systemplate-setup`.
+
+## D. Boot
+
+| Task | Today |
+|---|---|
+| Keep the previous kernel; limit; `.old` link; old image names | `kernel-keep` (shell), called from the `linux` and `linux-lts` scripts |
+| Add boot entries for kernels the menu lacks | `dklilo config --add-missing` (asked of dklilo; called by `kernel-keep`) |
+| systemd-boot entries | `gen-systemd-boot`, called by the kernel scripts when it exists |
+| GRUB configuration, other systems (os-prober) | not done: the installer writes it once |
+| The initramfs of installed systems | not done: `docs/initramfs.md` (design); a task when it exists |
+| The boot loader itself | **never from an upgrade** (docs/os/boot-loader.md): only on purpose, by hand |
+
+## E. First boot and repair
+
+- First boot: machine id, SSH host keys, the keymap and time zone the installer chose (done by services and the installer today; list what is not).
+- `dksysconf run --all` after a failed transaction, from a rescue system (`--root /mnt`), or after restoring a backup.
+- `dksysconf check`: what is out of date or wrong (a cache older than its sources, a directory with the wrong owner, a missing group) without changing anything.
+
+## What it should not do
+
+Install or remove packages, write configuration people own (it may append, as dklilo's `--add-missing` does, but never rewrite), reinstall the boot loader, or restart services
+(it may print that a restart is needed).
+
+## Open questions
+
+1. Which tasks are rules in a TOML file and which are built into the program (kernel retention needs real logic; most of A is "run this program when that directory changes").
+2. How the rules reach apk's triggers: one trigger per package that names `dksysconf run --trigger <directory>`, or one trigger on `/usr/lib/dksysconf/rules.d`.
+3. Whether the installer calls `dksysconf run --all --root /target` once instead of every package running its trigger in the chroot.
+4. Ordering and failures: a failed task must not stop the others or the upgrade; it is logged by name and `dksysconf run <name>` retries it.
