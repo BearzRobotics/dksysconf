@@ -44,6 +44,7 @@ when        = ["/usr/share/glib-2.0/schemas"]     # trigger directories: due whe
 after       = []                                  # tasks that must finish first (ordering only; does not pull them in)
 before      = []
 needs       = ["/usr/bin/glib-compile-schemas"]   # paths that must exist; if one is missing the task is "skipped (not installed)", not a failure
+watch       = ["/usr/bin/glib-compile-schemas"]   # files (not directories): due also when one is newer than the last good run (a tool upgraded); default none
 online      = false                               # true: needs a running system (/proc, /sys, services): skipped when --root is not "/"
 timeout     = 120                                 # seconds; the task is killed after that (default 300)
 failure     = "warn"                              # "warn": log it and go on; "fatal": the tasks that come after it are skipped
@@ -73,7 +74,7 @@ builtin = "kernel-keep"                           # a task the program implement
 ```
 
 Validation: unknown keys, a task with both or neither of `run` and `builtin`, an unknown `builtin`, a non-absolute `run[0]`, a name used twice in one directory and ordering cycles are
-errors reported with file and line; `list` and `check` report them, `run` refuses only the tasks involved. Later kinds (phase 2, section 9): `[[path]]` (directory, owner, group,
+errors reported with the file and the line of the task's `[[task]]` header (toml-zig keeps no line for single keys; a syntax error carries its own line and column); `list` and `check` report them, `run` refuses only the tasks involved. Later kinds (phase 2, section 9): `[[path]]` (directory, owner, group,
 mode, capabilities: what 26 post-install scripts and `setcap` do by hand), `[[member]]` (a user in a group).
 
 ## 5. Commands
@@ -145,10 +146,15 @@ Acceptance: unit tests for the rule parser (every validation error above), order
 with `--no-chroot` and stub programs; an end-to-end test that builds a root, runs `run --all --root`, then `check` returns 0; a second `run --all` changes nothing that matters (idempotent);
 the same on a dkbuild image (the dkde-devel ISO tests: `tests/iso-boot.sh` runs `dksysconf check` and expects 0).
 
-## 11. Open questions
+## 11. Decisions (2026-12-02) and open questions
 
-1. Events: apk's `pre-upgrade` and `post-upgrade` pass package names and versions; how a rule names them (an `events = ["linux:pre-upgrade"]` key, or only `run kernel-keep -- stash linux` from the package script).
-2. Whether `when` also accepts files (a changed `/etc/fstab`) or only directories.
-3. Whether tasks run in parallel (independent ones) or in order only; start with order only.
-4. The state of a task whose program was upgraded: stale when the program's own mtime is newer than the last run (`depmod` after a kmod upgrade)?
-5. Where the first-boot tasks live and what triggers them (a dinit service that runs `dksysconf run --all` once).
+Decided:
+
+1. **Events:** no `events` key. A package script that must act at one moment of a transaction calls a built-in task with arguments (`run kernel-keep -- stash linux`). Revisit when a second consumer appears.
+2. **`when`:** directories only (phase 1), matching what apk triggers watch.
+3. **Parallelism:** none; tasks run one after another in order.
+4. **Program upgraded:** the optional `watch` key (section 4) makes a task due when a listed file is newer than the last good run. `needs` is not used for this.
+
+Open:
+
+5. Where the first-boot tasks live and what triggers them (a dinit service that runs `dksysconf run --all` once): phase 3.

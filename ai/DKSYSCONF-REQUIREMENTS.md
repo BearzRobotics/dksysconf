@@ -16,6 +16,7 @@
 - **DKS-012 (MUST):** A task has a unique name `[a-z0-9][a-z0-9._-]*` and exactly one of `run` (argv with an absolute first element) and `builtin`. `run` is never a shell string and is never given to a shell.
 - **DKS-013 (MUST):** Unknown keys, an unknown `builtin`, a relative `run[0]`, duplicate names and ordering cycles are errors reported with file and line; only the tasks involved are refused.
 - **DKS-014 (MUST):** `when` names directories (patterns allowed); `dirs` is `none`, `append` or `each`, and says how the matching directories reach the program.
+- **DKS-016 (MUST):** `watch` lists files; a task is due when one is newer than its last good run. `when` names directories only.
 - **DKS-015 (MUST):** `needs` lists paths; a missing path makes the task "skipped (not installed)", never a failure.
 
 ## 3. Execution

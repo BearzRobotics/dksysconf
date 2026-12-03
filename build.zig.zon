@@ -1,0 +1,13 @@
+.{
+    .name = .dksysconf,
+    .fingerprint = 0x106f22fff93dace9,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .toml = .{
+            .url = "https://github.com/BearzRobotics/toml-zig/releases/download/v0.3.0/toml-0.3.0.tar.gz",
+            .hash = "toml-0.3.0-dDatLHHPAwDGJqTia2l02jhc2Hm6D0tZw1VtOAOWcm-E",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "LICENSE" },
+}
