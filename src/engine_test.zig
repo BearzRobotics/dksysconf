@@ -444,3 +444,36 @@ test "every shipped rule file is valid, with unique names" {
         };
     }
 }
+
+test "the examples in dksysconf.rule(5) are valid rules" {
+    const rule = @import("rule.zig");
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const page = try Io.Dir.cwd().readFileAlloc(testing.io, "docs/manpage/dksysconf.rule.5.md", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(page);
+
+    // An example is a run of lines indented by four spaces that starts with [[task]].
+    var block: std.ArrayList(u8) = .empty;
+    var examples: usize = 0;
+    var result: rule.Result = .{};
+    var lines = std.mem.splitScalar(u8, page, '\n');
+    while (true) {
+        const line = lines.next();
+        const indented = line != null and std.mem.startsWith(u8, line.?, "    ");
+        if (indented) {
+            try block.appendSlice(a, line.?[4..]);
+            try block.append(a, '\n');
+            continue;
+        }
+        if (std.mem.startsWith(u8, block.items, "[[task]]")) {
+            examples += 1;
+            try rule.parseText(testing.allocator, a, block.items, "example", &result);
+        }
+        block.clearRetainingCapacity();
+        if (line == null) break;
+    }
+    for (result.issues.items) |i| std.debug.print("example {d}: {s}\n", .{ i.line, i.message });
+    try testing.expectEqual(@as(usize, 0), result.issues.items.len);
+    try testing.expect(examples >= 5);
+}
