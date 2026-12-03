@@ -48,6 +48,24 @@ online      = false                               # true: needs a running system
 timeout     = 120                                 # seconds; the task is killed after that (default 300)
 failure     = "warn"                              # "warn": log it and go on; "fatal": the tasks that come after it are skipped
 env         = { LC_ALL = "C" }                    # added to a cleaned environment (PATH and LANG only)
+dirs        = "none"                              # what to do with the trigger directories that matched: "none"; "append" (added to the arguments);
+                                                  # "each" (the program runs once for each directory, which is added as the last argument)
+
+[[task]]
+name        = "font-cache"                        # a font package installed, updated or removed: the directory it put files in
+description = "Rebuild the font cache for the font directories that changed"
+run         = ["/usr/bin/fc-cache", "-s"]
+when        = ["/usr/share/fonts", "/usr/share/fonts/*"]
+needs       = ["/usr/bin/fc-cache"]
+dirs        = "append"                            # run --all: every directory the patterns match
+
+[[task]]
+name        = "icon-cache"
+description = "Rebuild the icon cache of each icon theme that changed"
+run         = ["/usr/bin/gtk4-update-icon-cache", "-f", "-t", "-q"]
+when        = ["/usr/share/icons/*"]
+needs       = ["/usr/bin/gtk4-update-icon-cache"]
+dirs        = "each"                              # gtk4-update-icon-cache takes one theme directory
 
 [[task]]
 name    = "kernel-keep"
@@ -84,8 +102,10 @@ skipped for a stated reason; 1 a task failed (the others still ran); 2 usage or 
 3. A task runs in the root: with `--root DIR` and privilege, the child does `chroot(DIR)` and `chdir("/")` before `execve`; `--no-chroot` (for tests) runs the programs on the host
    with no path translation. `online` tasks are skipped with a message when the root is not `/` or `/proc` is absent.
 4. The child gets a cleaned environment, no terminal, standard input from `/dev/null`, its own process group (killed whole on timeout), and its output captured to the log.
-5. A task that needs a path that is missing is skipped, not failed: packages ship rules for tools that may not be installed.
-6. `run --trigger DIR` where no installed task names DIR does nothing and exits 0 (apk may call it for a directory whose rule is not installed).
+5. With `dirs` other than `none`, the directories are the ones `run --trigger` was given that match a `when` pattern; with `run --all` and `check` they are the directories under the root that match the
+   patterns (a theme directory without an `index.theme` is left out). A task with `dirs` and no matching directory is skipped ("nothing to do").
+6. A task that needs a path that is missing is skipped, not failed: packages ship rules for tools that may not be installed.
+7. `run --trigger DIR` where no installed task names DIR does nothing and exits 0 (apk may call it for a directory whose rule is not installed).
 
 ## 7. Integration
 
@@ -110,7 +130,7 @@ Only what cannot be "run this program when that directory changes".
 
 ## 9. Phases
 
-1. **Phase 1:** the program with `list`, `show`, `run`, `check`, the rule format, state and the log; rule files for the 11 database and cache tasks of `docs/tasks.md` (A) and for `sd-sysusers` and `sd-tmpfiles`;
+1. **Phase 1:** the program with `list`, `show`, `run`, `check`, the rule format, state and the log; rule files for the 13 database and cache tasks of `docs/tasks.md` (A: the 11 that exist as triggers or scripts today, and the font and icon caches) and for `sd-sysusers` and `sd-tmpfiles`;
    the `kernel-keep` shell script run by a rule. Packages switch their triggers to `dksysconf run --trigger`.
 2. **Phase 2:** the built-in `kernel-keep` (the shell script retired); `[[path]]` and `[[member]]` rules replace the mkdir/chown/chmod/setcap/usermod scripts (26 post-install scripts only create a
    directory), and `check` reports a wrong owner or mode.

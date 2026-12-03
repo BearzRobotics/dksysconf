@@ -21,9 +21,12 @@ safe to run again, work on another root (`--root`, for image builds and the inst
 | VLC plugin cache | `vlc-cache-gen` | trigger of `vlc` | `/usr/lib/vlc/plugins` |
 | TeX databases and formats | `mktexlsr`, `updmap-sys`, `fmtutil-sys`, `texlinks` | post-install of `texlive-basic` and one more | the TeX trees |
 | SELinux policy | `semodule` | post-install of `selinux-policy-targeted` | the policy modules |
+| **Font cache** | `fc-cache -s` for the directories that changed | **new** (the user, 2026-12-02): nothing runs it today; `fontconfig` has no trigger | `/usr/share/fonts`, `/usr/share/fonts/*`: a font package installed, updated or removed |
+| **Icon theme caches** | `gtk4-update-icon-cache -f -t -q <theme>` once for each theme directory that changed | **new** (the user, 2026-12-02): nothing runs it today | `/usr/share/icons/*`: an icon theme package installed, updated or removed |
 
-Candidates not done today (measure first): font cache (`fc-cache`) and icon theme caches (`gtk-update-icon-cache`); programs build or live without them, so a task would only save
-the first start.
+The two new ones (font and icon caches) are due whenever *any* package puts files in those directories: apk calls the trigger of the package that declares it (`fontconfig`, `gtk4`) with the
+directories that changed, so a font or icon package needs no script of its own. The icon task runs once for each changed theme directory (a rule key, `dirs = "each"`, spec section 4). To check
+when it is first tested: that GTK 3 reads the cache `gtk4-update-icon-cache` writes (the two tools share the cache format), and that `fc-cache` is quick enough to run after every font package.
 
 ## B. Accounts and groups
 
@@ -59,6 +62,11 @@ owner. Also here: file capabilities (`setcap`: `collabora-online`, `wireshark`),
 
 Install or remove packages, write configuration people own (it may append, as dklilo's `--add-missing` does, but never rewrite), reinstall the boot loader, or restart services
 (it may print that a restart is needed).
+
+## Packages that change when the tool exists (dkbuild side)
+
+`fontconfig` and `gtk4` get `triggers` and the standard trigger script (`dksysconf run --trigger`); the 10 packages that have their own trigger script today switch to it; the 26 post-install
+scripts that only create a directory become `[[path]]` rules; `sd-tools` keeps its programs. These recipe changes are made in the dkbuild repository when `dksysconf` is built.
 
 ## Open questions
 
