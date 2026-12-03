@@ -13,8 +13,9 @@ pub const Info = struct {
     mode: u16,
     uid: u32,
     gid: u32,
-    /// Modification time, seconds since the epoch.
-    mtime: i64,
+    /// Modification time, nanoseconds since the epoch (an i64 lasts until 2262).
+    /// Seconds would miss a change made in the second a task started.
+    mtime_ns: i64,
 };
 
 pub const Error = error{ NotFound, PathTooLong, Failed };
@@ -48,8 +49,15 @@ pub fn stat(path: []const u8, follow: bool) Error!Info {
         .mode = sx.mode & 0o7777,
         .uid = sx.uid,
         .gid = sx.gid,
-        .mtime = sx.mtime.sec,
+        .mtime_ns = @as(i64, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec,
     };
+}
+
+/// Now, in the same unit and clock as `Info.mtime_ns` (CLOCK_REALTIME).
+pub fn nowNs() i64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.REALTIME, &ts);
+    return @as(i64, @intCast(ts.sec)) * std.time.ns_per_s + @as(i64, @intCast(ts.nsec));
 }
 
 pub fn exists(path: []const u8) bool {
