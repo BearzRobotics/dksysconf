@@ -69,7 +69,7 @@ Errors are reported as **FILE:LINE: MESSAGE**, where LINE is the line of the tas
 
 Keys of a **[[path]]**
 
-A path rule fills a gap that **sd-tmpfiles** leaves: it repairs a path that exists, and never creates one. It has the keys **name**, **description**, **after**, **before**, **needs**, **disabled** and **failure** as above, and no **run**, **when**, **watch**, **dirs**, **env**, **online** or **timeout**.
+A path rule fills a gap that **sd-tmpfiles** leaves: it repairs a path that exists, and never creates one. It has the keys **name**, **description**, **after**, **before**, **needs**, **disabled** and **failure** as above, and no **run**, **watch**, **dirs**, **env**, **online** or **timeout**.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -79,7 +79,7 @@ A path rule fills a gap that **sd-tmpfiles** leaves: it repairs a path that exis
 | **mode** | string | unchanged | Three or four octal digits, for example **"0750"** or **"4750"** (setuid, setgid and sticky are the fourth digit). A TOML integer is an error. |
 | **caps** | string | none | File capabilities as **setcap**(8) takes them, for example **"cap_net_raw+ep"**. Needs */usr/bin/setcap* in the root, or the task is skipped. |
 
-At least one of **owner**, **group**, **mode** and **caps** is required. The path is opened inside the root without following any link (an absolute link in the target leads to the target's own file, never to the host's). The owner and group are changed first, then the mode, then **setcap** runs. A rule that is already satisfied changes nothing. **check** lists a path whose owner, group or mode differs ("mode is 0755, want 4750"); for **caps**, which cannot be read back, a path is due when it never ran, failed last time, or the file is newer than the last good run (an upgrade replaces the file and drops its capabilities).
+It also takes **when**: trigger directories that make **run --trigger DIR** select the rule. A path rule has no state of its own to compare with the directory, so **when** only selects it; the check always compares the path with the rule. At least one of **owner**, **group**, **mode** and **caps** is required. The path is opened inside the root without following any link (an absolute link in the target leads to the target's own file, never to the host's). The owner and group are changed first, then the mode, then **setcap** runs. A rule that is already satisfied changes nothing. **check** lists a path whose owner, group or mode differs ("mode is 0755, want 4750"); for **caps**, which cannot be read back, a path is due when it never ran, failed last time, or the file is newer than the last good run (an upgrade replaces the file and drops its capabilities).
 
 Keys of a **[[member]]**
 

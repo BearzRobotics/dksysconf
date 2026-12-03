@@ -513,6 +513,28 @@ pub const Engine = struct {
         return if (self.issues.len > 0) exit_usage else exit_ok;
     }
 
+    /// `triggers`: the `when` patterns of every task that is not disabled, sorted, one a line.
+    /// The dksysconf package lists exactly these as its apk trigger directories; a test in the
+    /// package's recipe compares its list with this output so the two cannot drift apart.
+    pub fn triggers(self: *Engine) (Allocator.Error || Io.Writer.Error)!u8 {
+        try self.reportIssues();
+        var pats: std.ArrayList([]const u8) = .empty;
+        for (self.tasks) |t| {
+            if (t.disabled) continue;
+            for (t.when) |p| try pats.append(self.arena, p);
+        }
+        std.mem.sort([]const u8, pats.items, {}, struct {
+            fn less(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.order(u8, a, b) == .lt;
+            }
+        }.less);
+        for (pats.items, 0..) |p, i| {
+            if (i > 0 and std.mem.eql(u8, p, pats.items[i - 1])) continue;
+            try self.out.print("{s}\n", .{p});
+        }
+        return if (self.issues.len > 0) exit_usage else exit_ok;
+    }
+
     pub fn show(self: *Engine, name: []const u8) (Allocator.Error || Io.Writer.Error)!u8 {
         try self.reportIssues();
         const t = self.findTask(name) orelse {

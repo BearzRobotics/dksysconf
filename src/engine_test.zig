@@ -689,3 +689,51 @@ test "an /etc override can switch a path rule off" {
     try expectHas(f.errText(), "tool: skipped (disabled)");
     try testing.expectEqual(@as(u16, 0o755), try modeOf(f, "usr/bin/tool"));
 }
+
+test "triggers lists each pattern once, sorted, leaving out disabled tasks" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "one"
+        \\run = ["/bin/true"]
+        \\when = ["/usr/share/b", "/usr/share/a"]
+        \\[[task]]
+        \\name = "two"
+        \\run = ["/bin/true"]
+        \\when = ["/usr/share/a"]
+        \\[[task]]
+        \\name = "three"
+        \\run = ["/bin/true"]
+        \\when = ["/usr/share/off"]
+        \\disabled = true
+        \\[[path]]
+        \\name = "four"
+        \\path = "/usr/bin/x"
+        \\mode = "0755"
+        \\when = ["/usr/bin"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.triggers());
+    try testing.expectEqualStrings("/usr/bin\n/usr/share/a\n/usr/share/b\n", f.out.written());
+}
+
+test "a path rule with `when` is picked by --trigger" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.rules("a.toml",
+        \\[[path]]
+        \\name = "fix"
+        \\path = "/usr/bin/tool"
+        \\mode = "0750"
+        \\when = ["/usr/bin"]
+        \\
+    );
+    try f.file("usr/bin/tool", "x");
+    try f.chmod("/usr/bin/tool", 0o755);
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.{ .trigger = &.{"/usr/bin"} }));
+    const st = try @import("fsinfo.zig").stat(try std.fmt.allocPrint(f.arena.allocator(), "{s}/usr/bin/tool", .{f.root}), true);
+    try testing.expectEqual(@as(u16, 0o750), st.mode);
+}

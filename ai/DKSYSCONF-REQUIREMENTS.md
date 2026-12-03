@@ -53,6 +53,7 @@
 - **DKS-063 (MUST):** Owner and group change before the mode; `caps` is applied last with `setcap` inside the root; a missing `setcap` or `usermod` skips the task ("not installed").
 - **DKS-064 (MUST):** `check` reports a path whose owner, group or mode differs from its rule, a `caps` path newer than its last good run, and a user who is not in the group; it changes nothing. Running a rule that is already satisfied changes nothing.
 - **DKS-065 (MUST NOT):** No task edits `/etc/passwd`, `/etc/group` or `/etc/shadow` itself; group membership is `usermod -a -G`.
+- **DKS-066 (MUST):** `dksysconf triggers` prints each `when` pattern of the tasks that are not disabled once, sorted, one a line, so the package's static apk trigger list can be tested against `rules.d/`.
 
 ## 6. Quality
 

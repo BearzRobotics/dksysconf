@@ -203,4 +203,4 @@ Decided:
 Open:
 
 5. Where the first-boot tasks live and what triggers them (a dinit service that runs `dksysconf run --all` once): phase 3.
-6. How the trigger list of the `dksysconf` package stays in step with `rules.d/`: a recipe lists the directories literally (apk triggers are static), so a command that prints the union of the `when` directories (`dksysconf triggers`?) could feed or test that list. Not decided; not built.
+6. How the trigger list of the `dksysconf` package stays in step with `rules.d/` (decided 2026-12-02): `dksysconf triggers` prints the union of the `when` patterns of the tasks that are not disabled, sorted, one a line. The recipe lists them literally (apk triggers are static) and a test in the recipe compares its list with that output. Built; the recipe side is the dkbuild session's. Note that `[[path]]` rules with `when = ["/usr/bin"]` or `["/usr/libexec"]` make the package trigger on most transactions; the rules are cheap and change nothing when the path is right.

@@ -6,7 +6,7 @@ dksysconf - set the system up after packages change: rebuild caches and database
 
 **dksysconf** [**-h** | **--help**] [**--version**]
 
-**dksysconf** [*OPTIONS*] **list** | **status** | **check**
+**dksysconf** [*OPTIONS*] **list** | **status** | **check** | **triggers**
 
 **dksysconf** [*OPTIONS*] **show** *NAME*
 
@@ -49,6 +49,9 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 
 **run --trigger** *DIR*...
 : Run the tasks whose **when** patterns match one of the directories (what apk's trigger scripts call). A task with **dirs** gets only the matching directories that exist (and, under */usr/share/icons/*, that have an *index.theme*); if none is left it is skipped ("nothing to do"). A directory no task names is not an error.
+
+**triggers**
+: Print the **when** patterns of every task that is not disabled, sorted, one a line, each once. The dksysconf package declares exactly these as its apk trigger directories (apk triggers are fixed when the package is built), and its build compares its list with this output. Takes no arguments.
 
 **check**
 : Say which tasks are due or failed last time, including a path whose owner or mode differs from its rule and a user who is not in a group, one line each on standard output, without running or writing anything. A task that is skipped (its program is not installed, it is disabled, it needs a running system, or it has nothing to do) is not due.

@@ -29,6 +29,7 @@ const usage =
     \\  run --all               run every task that is not disabled
     \\  run --trigger DIR...    run the tasks whose `when` names one of the directories
     \\  check                   say what is due or failed, change nothing; status 3 if something is
+    \\  triggers                the directories the rules watch, one a line (apk trigger list)
     \\  help, version
     \\
     \\options:
@@ -41,7 +42,7 @@ const usage =
     \\
 ;
 
-const Command = enum { list, status, show, run, check, help, version };
+const Command = enum { list, status, show, run, check, triggers, help, version };
 
 const Parsed = struct {
     opts: engine.Options = .{},
@@ -109,7 +110,7 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
     }
 
     const bad: ?[]const u8 = switch (p.command) {
-        .list, .status, .check => if (p.names.len > 0 or p.all or p.trigger) "takes no arguments" else null,
+        .list, .status, .check, .triggers => if (p.names.len > 0 or p.all or p.trigger) "takes no arguments" else null,
         .show => if (p.names.len != 1 or p.all or p.trigger) "takes one task name" else null,
         .run => blk: {
             if (p.all and p.trigger) break :blk "--all and --trigger do not go together";
@@ -169,6 +170,7 @@ pub fn main(init: std.process.Init) !u8 {
         .status => eng.list(false),
         .show => eng.show(p.names[0]),
         .check => eng.check(),
+        .triggers => eng.triggers(),
         .run => eng.run(if (p.all) .all else if (p.trigger) .{ .trigger = p.names } else .{ .names = p.names }),
         .help, .version => unreachable,
     };

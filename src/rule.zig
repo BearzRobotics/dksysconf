@@ -102,7 +102,7 @@ const known_keys = [_][]const u8{
 };
 
 const common_keys = [_][]const u8{ "name", "description", "after", "before", "needs", "disabled", "failure" };
-const path_keys = [_][]const u8{ "path", "owner", "group", "mode", "caps" };
+const path_keys = [_][]const u8{ "path", "owner", "group", "mode", "caps", "when" };
 const member_keys = [_][]const u8{ "user", "group" };
 
 fn keyAllowed(kind: Kind, key: []const u8) bool {

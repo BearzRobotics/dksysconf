@@ -6,7 +6,7 @@ something went wrong. apk decides when (through its triggers and install scripts
 
 Status (2026-12-02): **the program exists, with its phase 1 rule files, `[[path]]` and `[[member]]` rules, and manual pages.**
 
-- Written and tested (`zig build test`, Zig 0.17.1, also with `-Dtarget=x86_64-linux-musl`): `list`, `status`, `show`, `run` (names, `--all`, `--trigger`), `check`, `--dry-run`, `--root` with chroot,
+- Written and tested (`zig build test`, Zig 0.17.1, also with `-Dtarget=x86_64-linux-musl`): `list`, `status`, `show`, `run` (names, `--all`, `--trigger`), `check`, `triggers`, `--dry-run`, `--root` with chroot,
   state files, the log and the lock; `[[path]]` (repair owner, mode, capabilities of an existing path) and `[[member]]` (`usermod -a -G`).
 - Rule files: `rules.d/`. Manual pages: `docs/manpage/dksysconf.1.md` and `dksysconf.rule.5.md` (no pandoc here, so not rendered yet).
 - Not yet: the built-in `kernel-keep` (the shell script in the dkbuild repository, `packages/k/kernel-keep`, stays until then); `run NAME -- ARG...` is refused.

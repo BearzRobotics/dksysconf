@@ -1,0 +1,87 @@
+# Owner, mode and capability repairs for programs whose packages set them in a post-install
+# script. A [[path]] rule only repairs what exists; it never creates anything. `when` makes
+# `run --trigger` pick the rule when that directory changed; the check itself is cheap and
+# changes nothing when the path is already right.
+#
+# The values come from the packages' own scripts (read, not changed). Existing packages keep
+# their scripts (spec section 7); these rules repair a path that something changed afterwards.
+
+# dbus: the launch helper is setuid root, group dbus. The package script sets the mode only
+# when the group change worked, and so does a path rule: the group is changed first and a
+# failure stops the rule before the mode.
+[[path]]
+name        = "dbus-launch-helper"
+description = "dbus-daemon-launch-helper: group dbus, setuid"
+path        = "/usr/libexec/dbus-daemon-launch-helper"
+group       = "dbus"
+mode        = "4750"
+when        = ["/usr/libexec"]
+
+# wireshark: dumpcap captures as the _wireshark group. Without the capabilities, capturing
+# needs root.
+[[path]]
+name        = "wireshark-dumpcap"
+description = "dumpcap: group _wireshark, capture capabilities"
+path        = "/usr/bin/dumpcap"
+group       = "_wireshark"
+mode        = "0750"
+caps        = "cap_net_raw,cap_net_admin=ep"
+when        = ["/usr/bin"]
+
+# collabora-online: the cool user and group are created by the package's pre-install script,
+# which runs before any trigger, so they exist when these rules run. The directories
+# themselves are created by the package's script, not by dksysconf.
+[[path]]
+name        = "cool-dir"
+description = "/opt/cool: owner cool"
+path        = "/opt/cool"
+owner       = "cool"
+group       = "cool"
+when        = ["/opt/cool"]
+
+[[path]]
+name        = "cool-child-roots"
+description = "/opt/cool/child-roots: owner cool"
+path        = "/opt/cool/child-roots"
+owner       = "cool"
+group       = "cool"
+when        = ["/opt/cool"]
+
+[[path]]
+name        = "cool-cache"
+description = "/opt/cool/cache: owner cool"
+path        = "/opt/cool/cache"
+owner       = "cool"
+group       = "cool"
+when        = ["/opt/cool"]
+
+[[path]]
+name        = "cool-config"
+description = "coolwsd.xml: owner cool, mode 0640"
+path        = "/etc/coolwsd/coolwsd.xml"
+owner       = "cool"
+group       = "cool"
+mode        = "0640"
+when        = ["/etc/coolwsd"]
+
+[[path]]
+name        = "cool-log"
+description = "coolwsd.log: owner cool"
+path        = "/var/log/coolwsd.log"
+owner       = "cool"
+group       = "cool"
+when        = ["/etc/coolwsd"]
+
+[[path]]
+name        = "cool-forkit-caps"
+description = "coolforkit-caps: capabilities for the document forks"
+path        = "/usr/bin/coolforkit-caps"
+caps        = "cap_fowner,cap_chown,cap_sys_chroot=ep"
+when        = ["/usr/bin"]
+
+[[path]]
+name        = "cool-mount-caps"
+description = "coolmount: capability to mount"
+path        = "/usr/bin/coolmount"
+caps        = "cap_sys_admin=ep"
+when        = ["/usr/bin"]
