@@ -291,6 +291,10 @@ test "a directory changed after the last run makes the task due again" {
     var e2 = try f.engineFor(.{});
     try testing.expectEqual(engine.exit_ok, try e2.check());
 
+    // File times come from a coarse kernel clock (a few ms behind); a change in the same tick
+    // as the end of a run is not seen. Nothing installs a package that fast, so the test waits.
+    const pause: linux.timespec = .{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
+    _ = linux.nanosleep(&pause, null);
     try f.file("usr/share/mime/new.xml", "y"); // a package installed a file
     var e3 = try f.engineFor(.{});
     try testing.expectEqual(engine.exit_due, try e3.check());
@@ -386,4 +390,57 @@ test "list, status and show print what they should" {
     try testing.expectEqual(engine.exit_ok, try e.show("second"));
     try expectHas(f.out.written(), "after:       first");
     try testing.expectEqual(engine.exit_usage, try e.show("nope"));
+}
+
+test "a task that writes into its own watched directory is not due afterwards" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try f.file("usr/share/schemas/a.xml", "x");
+    try f.rules("a.toml",
+        \\[[task]]
+        \\name = "schemas"
+        \\when = ["/usr/share/schemas"]
+        \\run = ["/bin/sh", "-c", "echo compiled > %R/usr/share/schemas/gschemas.compiled"]
+        \\
+    );
+    var e = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    var e2 = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try e2.check());
+}
+
+test "every shipped rule file is valid, with unique names" {
+    const rule = @import("rule.zig");
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `zig build test` runs from the project root.
+    var dir = try Io.Dir.cwd().openDir(testing.io, "rules.d", .{ .iterate = true });
+    defer dir.close(testing.io);
+    var result: rule.Result = .{};
+    var files: usize = 0;
+    var it = dir.iterate();
+    while (try it.next(testing.io)) |e| {
+        if (!std.mem.endsWith(u8, e.name, ".toml")) continue;
+        files += 1;
+        const text = try dir.readFileAlloc(testing.io, e.name, testing.allocator, .limited(1 << 20));
+        defer testing.allocator.free(text);
+        try rule.parseText(testing.allocator, a, text, try a.dupe(u8, e.name), &result);
+    }
+    for (result.issues.items) |i| std.debug.print("{s}:{d}: {s}\n", .{ i.file, i.line, i.message });
+    try testing.expectEqual(@as(usize, 0), result.issues.items.len);
+    try testing.expect(files >= 5);
+    try testing.expect(result.tasks.items.len >= 20);
+    for (result.tasks.items, 0..) |t, i| {
+        for (result.tasks.items[i + 1 ..]) |u| try testing.expect(!std.mem.eql(u8, t.name, u.name));
+        // every `after`/`before` names a task that exists
+        for ([_][]const []const u8{ t.after, t.before }) |names| for (names) |n| {
+            var found = false;
+            for (result.tasks.items) |u| if (std.mem.eql(u8, u.name, n)) {
+                found = true;
+            };
+            if (!found) std.debug.print("{s}: ordering names unknown task {s}\n", .{ t.name, n });
+            try testing.expect(found);
+        };
+    }
 }

@@ -1,0 +1,24 @@
+# Kernel: the module index of every installed kernel, and the limit on kept kernels.
+
+[[task]]
+name        = "kmod-index"
+description = "Rebuild the module index (depmod) of each installed kernel"
+# One run for all kernels: a kernel directory is a kernel when it has modules.order.
+# The shell is the rule's choice (this loop has no argv form); dksysconf itself never uses one.
+run         = ["/bin/sh", "-c", 'rc=0; for d in /usr/lib/modules/*/; do [ -f "${d}modules.order" ] || continue; /usr/bin/depmod -a "$(basename "$d")" || rc=1; done; exit $rc']
+when        = ["/usr/lib/modules/*/extra"]
+needs       = ["/usr/bin/depmod", "/bin/sh"]
+
+# kernel-keep: `stash` and `finish` must run at one moment of a package transaction, so the
+# kernel packages call them themselves. `prune` applies the limit and is safe to repeat.
+[[task]]
+name        = "kernel-keep-prune-linux"
+description = "Apply the kept-kernels limit for the linux package"
+run         = ["/usr/sbin/kernel-keep", "prune", "linux"]
+needs       = ["/usr/sbin/kernel-keep", "/usr/lib/kernel-keep/linux.manifest"]
+
+[[task]]
+name        = "kernel-keep-prune-linux-lts"
+description = "Apply the kept-kernels limit for the linux-lts package"
+run         = ["/usr/sbin/kernel-keep", "prune", "linux-lts"]
+needs       = ["/usr/sbin/kernel-keep", "/usr/lib/kernel-keep/linux-lts.manifest"]

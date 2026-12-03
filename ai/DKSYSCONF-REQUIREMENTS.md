@@ -40,7 +40,7 @@
 
 - **DKS-040 (MUST):** Phase 1 ships rules for: kernel module index (`depmod` for each installed kernel), GLib schemas, GIO modules, MIME database, desktop file database, image-loader cache,
   hardware database, GHC package database, VLC plugin cache, TeX databases, SELinux policy, `sd-sysusers`, `sd-tmpfiles`, **the font cache** and **the icon theme caches** (13 database and cache tasks plus the two accounts tasks).
-- **DKS-041 (MUST):** The font cache task runs `fc-cache` for the font directories that changed (`/usr/share/fonts` and its subdirectories) when a font package is installed, updated or removed; the icon task runs the GTK icon-cache tool once for each changed theme directory under `/usr/share/icons`.
+- **DKS-041 (MUST):** The font cache task runs `fc-cache` for the font directories that changed (`/usr/share/fonts` and its subdirectories) when a font package is installed, updated or removed; the icon task runs `gtk-update-icon-cache` (gtk3's) once for each changed theme directory under `/usr/share/icons`.
 - **DKS-042 (MUST):** The `kernel-keep` task behaves as `packages/k/kernel-keep/files/kernel-keep` in the dkbuild repository does and passes the same tests (`tests/kernel-keep.sh`); the newest two kernels stay, the running kernel is never removed.
 - **DKS-043 (MUST NOT):** No task reinstalls the boot loader.
 

@@ -1,0 +1,26 @@
+# Accounts, directories and the hardware database.
+
+[[task]]
+name        = "hwdb"
+description = "Rebuild the hardware database"
+run         = ["/usr/bin/udevadm", "hwdb", "--update"]
+when        = ["/usr/lib/udev/hwdb.d", "/etc/udev/hwdb.d"]
+needs       = ["/usr/bin/udevadm"]
+
+[[task]]
+name        = "sysusers"
+description = "Create the system users and groups the packages describe"
+run         = ["/usr/bin/sd-sysusers"]
+when        = ["/usr/lib/sysusers.d"]
+needs       = ["/usr/bin/sd-sysusers"]
+
+# The sd-tools trigger did this and added -E (leave /dev, /proc, /run and /sys alone) unless
+# /run was a tmpfs. A rule cannot ask that question, so it is always -E: those directories are made
+# at boot. --replace with standard input (/dev/null here) keeps resolv.conf out of it.
+[[task]]
+name        = "tmpfiles"
+description = "Create the directories and files the packages describe"
+run         = ["/usr/bin/sd-tmpfiles", "--create", "--remove", "-E", "--replace", "/usr/lib/tmpfiles.d/resolv.conf", "-"]
+when        = ["/usr/lib/tmpfiles.d"]
+needs       = ["/usr/bin/sd-tmpfiles"]
+after       = ["sysusers"]

@@ -63,10 +63,10 @@ dirs        = "append"                            # run --all: every directory t
 [[task]]
 name        = "icon-cache"
 description = "Rebuild the icon cache of each icon theme that changed"
-run         = ["/usr/bin/gtk4-update-icon-cache", "-f", "-t", "-q"]
+run         = ["/usr/bin/gtk-update-icon-cache", "-f", "-t", "-q"]
 when        = ["/usr/share/icons/*"]
-needs       = ["/usr/bin/gtk4-update-icon-cache"]
-dirs        = "each"                              # gtk4-update-icon-cache takes one theme directory
+needs       = ["/usr/bin/gtk-update-icon-cache"]
+dirs        = "each"                              # gtk-update-icon-cache takes one theme directory (gtk3's tool: the gtk4 package removes its own copy)
 
 [[task]]
 name    = "kernel-keep"
@@ -98,6 +98,8 @@ skipped for a stated reason; 1 a task failed (the others still ran); 2 usage or 
 
 ## 6. Execution
 
+0. A task's state records when it FINISHED. A program that writes its result into a directory it watches (glib-compile-schemas) would otherwise be due forever; the cost is that a
+   change made in the same few milliseconds as the end of a run (file times come from a coarse clock) is missed, which one instance per root and apk's lock rule out in practice.
 1. One instance at a time per root (a lock in `/var/lib/dksysconf`); a second waits, then says so and exits.
 2. Order: a topological order of `after` and `before`, ties broken by name. A failure marked `fatal` skips the tasks after it in that order and says which. Other failures do not stop anything.
 3. A task runs in the root: with `--root DIR` and privilege, the child does `chroot(DIR)` and `chdir("/")` before `execve`; `--no-chroot` (for tests) runs the programs on the host
@@ -125,8 +127,8 @@ Only what cannot be "run this program when that directory changes".
 
 - **kernel-keep:** keeps the kernel an upgrade replaces. The behaviour is defined by `packages/k/kernel-keep/files/kernel-keep` and its tests `tests/kernel-keep.sh` in the dkbuild
   repository (43 checks: the newest two kernels stay, the running one never goes, `.old` link, old series names kept as links, same-release rebuilds replace, a limit in
-  `/etc/kernel-keep.conf` never below two, per-package state, the call to `dklilo config --add-missing`). The built-in MUST pass the same cases; until it does, the shell script stays and a rule
-  runs it as `run = [...]`. Sub-commands: `dksysconf run kernel-keep -- stash PKG` (pre-upgrade), `-- finish PKG` (post-install, post-upgrade), `-- list PKG`, `-- prune PKG`.
+  `/etc/kernel-keep.conf` never below two, per-package state, the call to `dklilo config --add-missing`). The built-in MUST pass the same cases; until it does, the shell script stays: the kernel packages still call `kernel-keep stash` and `finish` themselves (they must run at one moment of the transaction), and phase 1 ships
+  rules (`rules.d/10-kernel.toml`) that run `kernel-keep prune linux` and `prune linux-lts`, which are safe to repeat. Sub-commands: `dksysconf run kernel-keep -- stash PKG` (pre-upgrade), `-- finish PKG` (post-install, post-upgrade), `-- list PKG`, `-- prune PKG`.
 - **boot-entries:** asks dklilo for `config --add-missing` when the system boots with dklilo and dklilo has the command (today called by kernel-keep).
 
 ## 9. Phases
@@ -140,7 +142,7 @@ Only what cannot be "run this program when that directory changes".
 ## 10. Build, packaging and acceptance
 
 Zig 0.17.1 (as dkconsole); no system libraries; `zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe` makes a static binary. Package `dksysconf` (a dkbuild recipe with the
-`zigdeps` option like dkconsole) installs `/usr/sbin/dksysconf`, `/usr/lib/dksysconf/rules.d/`, the manual pages `dksysconf(1)` and `dksysconf.rule(5)` (`docs/manpage/template.md`).
+`zigdeps` option like dkconsole) installs `/usr/sbin/dksysconf`, the files of `rules.d/` in this repository to `/usr/lib/dksysconf/rules.d/`, the manual pages `dksysconf(1)` and `dksysconf.rule(5)` (`docs/manpage/template.md`).
 
 Acceptance: unit tests for the rule parser (every validation error above), ordering (cycles, ties, `fatal`), staleness (`when` against the state) and the permission checks, run in a scratch root
 with `--no-chroot` and stub programs; an end-to-end test that builds a root, runs `run --all --root`, then `check` returns 0; a second `run --all` changes nothing that matters (idempotent);

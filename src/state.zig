@@ -17,8 +17,8 @@ pub const state_dir = "/var/lib/dksysconf";
 pub const Result = enum { ok, failed };
 
 pub const State = struct {
-    /// When the run STARTED (ns since the epoch). A directory changed while the
-    /// task ran is therefore newer than this and makes the task due again.
+    /// When the run FINISHED (ns since the epoch): a file the task itself wrote
+    /// into a directory it watches must not make it due again (see engine.zig).
     last_run_ns: i64,
     result: Result,
     /// Exit status, or 128 + signal, or -1 when it could not be started.

@@ -1,0 +1,41 @@
+# What desktop programs read: MIME and desktop-file databases, image loaders, fonts, icons.
+
+[[task]]
+name        = "mime-database"
+description = "Update the shared MIME database"
+run         = ["/usr/bin/update-mime-database", "/usr/share/mime"]
+when        = ["/usr/share/mime/packages"]
+needs       = ["/usr/bin/update-mime-database", "/usr/share/mime/packages"]
+
+[[task]]
+name        = "desktop-database"
+description = "Update the desktop file database"
+run         = ["/usr/bin/update-desktop-database", "-q", "/usr/share/applications"]
+when        = ["/usr/share/applications"]
+needs       = ["/usr/bin/update-desktop-database", "/usr/share/applications"]
+
+[[task]]
+name        = "pixbuf-loaders"
+description = "Update the gdk-pixbuf image loader cache"
+run         = ["/usr/bin/gdk-pixbuf-query-loaders", "--update-cache"]
+when        = ["/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"]
+needs       = ["/usr/bin/gdk-pixbuf-query-loaders", "/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"]
+
+# A font package installed, updated or removed: rebuild the cache of the directories that changed.
+[[task]]
+name        = "font-cache"
+description = "Rebuild the font cache for the font directories that changed"
+run         = ["/usr/bin/fc-cache", "-s"]
+when        = ["/usr/share/fonts", "/usr/share/fonts/*"]
+needs       = ["/usr/bin/fc-cache"]
+dirs        = "append"
+
+# gtk3 owns the tool: the gtk4 package removes its own gtk4-update-icon-cache (same format).
+# A theme directory without index.theme is left out by dksysconf itself.
+[[task]]
+name        = "icon-cache"
+description = "Rebuild the icon cache of each icon theme that changed"
+run         = ["/usr/bin/gtk-update-icon-cache", "-f", "-t", "-q"]
+when        = ["/usr/share/icons/*"]
+needs       = ["/usr/bin/gtk-update-icon-cache"]
+dirs        = "each"

@@ -1,0 +1,17 @@
+# GLib: settings schemas and GIO modules (what the glib package's trigger did).
+
+[[task]]
+name        = "glib-schemas"
+description = "Compile the GLib settings schemas"
+run         = ["/usr/bin/glib-compile-schemas", "/usr/share/glib-2.0/schemas"]
+when        = ["/usr/share/glib-2.0/schemas"]
+needs       = ["/usr/bin/glib-compile-schemas", "/usr/share/glib-2.0/schemas"]
+watch       = ["/usr/bin/glib-compile-schemas"]
+
+[[task]]
+name        = "gio-modules"
+description = "Rebuild the GIO modules cache"
+run         = ["/usr/bin/gio-querymodules", "/usr/lib/gio/modules"]
+when        = ["/usr/lib/gio/modules"]
+needs       = ["/usr/bin/gio-querymodules", "/usr/lib/gio/modules"]
+watch       = ["/usr/bin/gio-querymodules"]

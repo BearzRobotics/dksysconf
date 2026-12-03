@@ -1,0 +1,55 @@
+# Databases of particular programs.
+
+[[task]]
+name        = "ghc-package-db"
+description = "Rebuild GHC's global package cache"
+run         = ["/usr/bin/ghc-pkg", "recache", "--global"]
+when        = ["/usr/lib/ghc-*/lib/package.conf.d"]
+needs       = ["/usr/bin/ghc-pkg"]
+
+[[task]]
+name        = "vlc-plugins"
+description = "Rebuild the VLC plugin cache"
+run         = ["/usr/lib/vlc/vlc-cache-gen"]
+when        = ["/usr/lib/vlc/plugins"]
+needs       = ["/usr/lib/vlc/vlc-cache-gen"]
+dirs        = "append"
+
+# TeX: slow (a minute or two) and only run on purpose (`run --all`, `run tex-formats`): nothing
+# watches a directory for them, as the texlive-basic post-install did not.
+[[task]]
+name        = "tex-ls-r"
+description = "Index the TeX tree"
+run         = ["/usr/bin/mktexlsr", "/usr/share/texmf-dist"]
+needs       = ["/usr/bin/mktexlsr", "/usr/share/texmf-dist"]
+
+[[task]]
+name        = "tex-links"
+description = "Set up the TeX engine links"
+run         = ["/usr/bin/texlinks", "--silent"]
+needs       = ["/usr/bin/texlinks"]
+after       = ["tex-ls-r"]
+
+[[task]]
+name        = "tex-maps"
+description = "Build the TeX font maps"
+run         = ["/usr/bin/updmap-sys", "--quiet"]
+needs       = ["/usr/bin/updmap-sys"]
+after       = ["tex-links"]
+
+[[task]]
+name        = "tex-formats"
+description = "Build the TeX formats (pdflatex.fmt and the others)"
+run         = ["/usr/bin/fmtutil-sys", "--all"]
+needs       = ["/usr/bin/fmtutil-sys"]
+after       = ["tex-maps"]
+timeout     = 1800
+
+# What the selinux-policy-targeted post-install did: link base.pp and the modules into the store.
+[[task]]
+name        = "selinux-policy"
+description = "Build the SELinux policy store and binary policy"
+run         = ["/bin/sh", "-c", 'd=/usr/share/selinux/targeted; mkdir -p /etc/selinux/targeted/policy /etc/selinux/targeted/contexts/files || exit 1; set -- -s targeted -n -b "$d/base.pp"; for m in "$d"/*.pp; do [ "$m" = "$d/base.pp" ] && continue; set -- "$@" -i "$m"; done; exec /usr/bin/semodule "$@"']
+when        = ["/usr/share/selinux/targeted"]
+needs       = ["/usr/bin/semodule", "/usr/share/selinux/targeted/base.pp", "/bin/sh"]
+timeout     = 900

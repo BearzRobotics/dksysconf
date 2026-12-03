@@ -294,9 +294,16 @@ pub const Engine = struct {
             }
         }
         const ok = bad == null;
-        const dur_ms: u64 = @intCast(@max(0, @divTrunc(fsinfo.nowNs() - start_ns, std.time.ns_per_ms)));
+        // The time of the FINISH is what is recorded: most programs write their
+        // result into a directory they watch (glib-compile-schemas writes
+        // gschemas.compiled into the schemas directory), and a start time would
+        // make that task due forever. A change made by someone else while the task
+        // ran, or in the same few milliseconds (file times come from a coarse clock), is
+        // missed; with one instance per root and apk's own lock that does not happen.
+        const end_ns = fsinfo.nowNs();
+        const dur_ms: u64 = @intCast(@max(0, @divTrunc(end_ns - start_ns, std.time.ns_per_ms)));
         state.write(self.arena, self.io, self.opts.root, task.name, .{
-            .last_run_ns = start_ns,
+            .last_run_ns = end_ns,
             .result = if (ok) .ok else .failed,
             .exit_status = status,
             .duration_ms = dur_ms,
