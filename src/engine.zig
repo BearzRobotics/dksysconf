@@ -7,6 +7,7 @@
 //! everything is allocated from `arena` and dropped with it.
 
 const std = @import("std");
+const term = @import("term.zig");
 const rule = @import("rule.zig");
 const loader = @import("loader.zig");
 const order_mod = @import("order.zig");
@@ -102,7 +103,7 @@ pub const Engine = struct {
     }
 
     pub fn reportIssues(self: *Engine) Io.Writer.Error!void {
-        for (self.issues) |i| try self.err.print("rule error: {f}\n", .{i});
+        for (self.issues) |i| try self.err.print("{s}rule error: {f}{s}\n", .{ term.pre(.err, .issue), i, term.post(.err) });
     }
 
     fn findTask(self: *const Engine, name: []const u8) ?*const rule.Task {
@@ -249,12 +250,12 @@ pub const Engine = struct {
         var fatal: ?[]const u8 = null;
         for (picks.items) |p| {
             if (fatal) |who| {
-                try self.err.print("{s}: skipped ({s}: {s})\n", .{ p.task.name, Skip.after_fatal.text(), who });
+                try self.err.print("{s}{s}: skipped ({s}: {s}){s}\n", .{ term.pre(.err, .skipped), p.task.name, Skip.after_fatal.text(), who, term.post(.err) });
                 continue;
             }
             const skip = try self.gate(p.task, p.dirs);
             if (skip) |why| {
-                try self.err.print("{s}: skipped ({s})\n", .{ p.task.name, why.text() });
+                try self.err.print("{s}{s}: skipped ({s}){s}\n", .{ term.pre(.err, .skipped), p.task.name, why.text(), term.post(.err) });
                 continue;
             }
             if (!try self.runTask(p.task, p.dirs, log_fd)) {
@@ -307,9 +308,9 @@ pub const Engine = struct {
         try self.record(task, start_ns, ok, status);
 
         if (ok) {
-            try self.err.print("{s}: ok\n", .{task.name});
+            try self.err.print("{s}{s}: ok{s}\n", .{ term.pre(.err, .ok), task.name, term.post(.err) });
         } else {
-            try self.err.print("{s}: FAILED ({f}, see {s})\n", .{ task.name, OutcomeText{ .o = bad.?, .timeout = task.timeout }, self.logDisplay() });
+            try self.err.print("{s}{s}: FAILED ({f}, see {s}){s}\n", .{ term.pre(.err, .failed), task.name, OutcomeText{ .o = bad.?, .timeout = task.timeout }, self.logDisplay(), term.post(.err) });
         }
         return ok;
     }
@@ -408,15 +409,15 @@ pub const Engine = struct {
 
     fn finishEnsure(self: *Engine, task: rule.Task, start_ns: i64, fail: ?[]const u8, status: i32, note: []const u8) (Allocator.Error || Io.Writer.Error)!bool {
         if (self.opts.dry_run) {
-            if (fail) |m| try self.err.print("{s}: FAILED ({s})\n", .{ task.name, m });
+            if (fail) |m| try self.err.print("{s}{s}: FAILED ({s}){s}\n", .{ term.pre(.err, .failed), task.name, m, term.post(.err) });
             return fail == null;
         }
         try self.record(task, start_ns, fail == null, status);
         if (fail) |m| {
-            try self.err.print("{s}: FAILED ({s})\n", .{ task.name, m });
+            try self.err.print("{s}{s}: FAILED ({s}){s}\n", .{ term.pre(.err, .failed), task.name, m, term.post(.err) });
         } else if (note.len > 0) {
-            try self.err.print("{s}: ok ({s})\n", .{ task.name, note });
-        } else try self.err.print("{s}: ok\n", .{task.name});
+            try self.err.print("{s}{s}: ok ({s}){s}\n", .{ term.pre(.err, .ok), task.name, note, term.post(.err) });
+        } else try self.err.print("{s}{s}: ok{s}\n", .{ term.pre(.err, .ok), task.name, term.post(.err) });
         return fail == null;
     }
 
@@ -463,7 +464,7 @@ pub const Engine = struct {
             switch (v.kind) {
                 .due => {
                     due_count += 1;
-                    try self.out.print("{s}: {s}\n", .{ t.name, v.label });
+                    try self.out.print("{s}{s}: {s}{s}\n", .{ term.pre(.out, .due), t.name, v.label, term.post(.out) });
                 },
                 else => {},
             }
@@ -508,7 +509,12 @@ pub const Engine = struct {
         for (idx.items) |i| {
             const t = self.tasks[i];
             const v = try self.view(t);
-            try self.out.print("{s:<24} {s:<40} {s}\n", .{ t.name, v.label, t.description });
+            try self.out.print("{s}{s:<24} {s:<40}{s} {s}\n", .{ term.pre(.out, switch (v.kind) {
+                .due => .due,
+                .skipped => .skipped,
+                .disabled => .quiet,
+                .quiet => .ok,
+            }), t.name, v.label, term.post(.out), t.description });
         }
         return if (self.issues.len > 0) exit_usage else exit_ok;
     }

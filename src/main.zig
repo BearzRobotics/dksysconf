@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const build_options = @import("build_options");
+const term = @import("term.zig");
 pub const rule = @import("rule.zig");
 pub const fsinfo = @import("fsinfo.zig");
 pub const order = @import("order.zig");
@@ -19,7 +20,7 @@ test {
 }
 
 const usage =
-    \\usage: dksysconf [--root DIR] [--no-chroot] [--dry-run] [--log FILE] COMMAND
+    \\usage: dksysconf [--root DIR] [--no-chroot] [--dry-run] [--log FILE] [--color=WHEN] COMMAND
     \\
     \\commands:
     \\  list                    the tasks in the order they run, with their state
@@ -37,6 +38,7 @@ const usage =
     \\  --no-chroot             run programs on the host, not inside DIR (for tests)
     \\  --dry-run               print what would run; run and write nothing
     \\  --log FILE              the log file (default /var/log/dksysconf.log inside the root)
+    \\  --color=WHEN            auto (default: on a terminal), always or never; NO_COLOR turns color and emoji off
     \\
     \\exit status: 0 ok, 1 a task failed, 2 usage or a rule error, 3 check found something
     \\
@@ -50,6 +52,7 @@ const Parsed = struct {
     names: []const []const u8 = &.{},
     all: bool = false,
     trigger: bool = false,
+    color: ?[]const u8 = null,
 };
 
 const ParseError = error{ Usage, OutOfMemory };
@@ -76,6 +79,13 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             p.opts.root = a["--root=".len..];
         } else if (std.mem.startsWith(u8, a, "--log=")) {
             p.opts.log_path = a["--log=".len..];
+        } else if (std.mem.startsWith(u8, a, "--color=")) {
+            const v = a["--color=".len..];
+            if (!std.mem.eql(u8, v, "auto") and !std.mem.eql(u8, v, "always") and !std.mem.eql(u8, v, "never")) {
+                try err.print("dksysconf: --color wants auto, always or never, not '{s}'\n", .{v});
+                return error.Usage;
+            }
+            p.color = v;
         } else if (std.mem.eql(u8, a, "--no-chroot")) {
             p.opts.no_chroot = true;
         } else if (std.mem.eql(u8, a, "--dry-run")) {
@@ -162,6 +172,8 @@ pub fn main(init: std.process.Init) !u8 {
         else => {},
     }
 
+    const nc = init.environ_map.get("NO_COLOR");
+    term.setup(io, p.color, nc != null and nc.?.len > 0);
     var eng: engine.Engine = .{ .gpa = init.gpa, .arena = arena, .io = io, .opts = p.opts, .out = out, .err = err };
     try eng.load();
     // Stdout and stderr interleave: show what was printed so far before a task's own work.
