@@ -70,6 +70,9 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 **--dry-run**
 : Print what would run (**NAME: would run: ARGV**) and write nothing: no state, no log, no lock.
 
+**--color=***WHEN*
+: Color and emoji in the status lines (ok, skipped, FAILED, due, rule error): **auto** (the default: on when the stream is a terminal), **always** or **never**. Piped output and the log stay plain text.
+
 **--log** *FILE*, **--log=***FILE*
 : Append the programs' output to *FILE* (a path on the host) instead of */var/log/dksysconf.log* inside the root.
 
@@ -124,7 +127,7 @@ All of these are inside the root. Rule files are read in file-name order; only n
 
 # ENVIRONMENT
 
-dksysconf reads no environment variables. A program it starts gets a cleaned environment: **PATH** (*/usr/sbin:/usr/bin:/sbin:/bin*), **LANG** (**C**) and the variables the rule's **env** table sets (which may override those two). Its standard input is */dev/null* and it runs in its own process group.
+dksysconf reads one environment variable, **NO_COLOR**: when it is set and not empty, **--color=auto** turns color and emoji off (**--color=always** still wins). A program it starts gets a cleaned environment: **PATH** (*/usr/sbin:/usr/bin:/sbin:/bin*), **LANG** (**C**) and the variables the rule's **env** table sets (which may override those two). Its standard input is */dev/null* and it runs in its own process group.
 
 # EXAMPLES
 
@@ -189,7 +192,7 @@ dksysconf installs no signal handlers. Interrupting it ends it with the default 
 
 # COMPATIBILITY
 
-Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.1.
+Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.2.
 
 # LIMITATIONS
 
@@ -229,4 +232,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.1 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.2 (the `version` in *build.zig.zon*).

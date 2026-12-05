@@ -4,7 +4,7 @@ System setup after packages change, for FenrirOS: the work that is not "put thes
 that programs read, creating the accounts, groups, directories and permissions packages need, keeping the previous kernel, adding boot entries, and repairing all of it when
 something went wrong. apk decides when (through its triggers and install scripts); dksysconf does the work, and can do all of it again.
 
-Status (2026-12-02): **the program exists, with its phase 1 rule files, `[[path]]` and `[[member]]` rules, and manual pages.**
+Status (2026-12-05, 0.1.0-rc.2: color and emoji on terminals, `--color`, `NO_COLOR`; 2026-12-02 otherwise): **the program exists, with its phase 1 rule files, `[[path]]` and `[[member]]` rules, and manual pages.**
 
 - Written and tested (`zig build test`, Zig 0.17.1, also with `-Dtarget=x86_64-linux-musl`): `list`, `status`, `show`, `run` (names, `--all`, `--trigger`), `check`, `triggers`, `--dry-run`, `--root` with chroot,
   state files, the log and the lock; `[[path]]` (repair owner, mode, capabilities of an existing path) and `[[member]]` (`usermod -a -G`).
