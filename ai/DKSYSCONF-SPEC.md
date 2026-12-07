@@ -204,3 +204,9 @@ Open:
 
 5. Where the first-boot tasks live and what triggers them (a dinit service that runs `dksysconf run --all` once): phase 3.
 6. How the trigger list of the `dksysconf` package stays in step with `rules.d/` (decided 2026-12-02): `dksysconf triggers` prints the union of the `when` patterns of the tasks that are not disabled, sorted, one a line. The recipe lists them literally (apk triggers are static) and a test in the recipe compares its list with that output. Built; the recipe side is the dkbuild session's. Note that `[[path]]` rules with `when = ["/usr/bin"]` or `["/usr/libexec"]` make the package trigger on most transactions; the rules are cheap and change nothing when the path is right.
+
+## 12. `utils`: the GNU or the Zig tools (2026-12-07, experimental)
+
+The user's request: try util-core and util-unix, the shell included, as the system's commands on a test machine. A command of its own, not a task: it reads no rules and takes no lock, so that
+the `utils-apply` rule (rules.d/70-utils.toml) can run `utils apply` from a trigger. The layout and the rules are in `src/utils.zig` and dksysconf(1). No package changes (section 7): the
+originals are kept aside and put back by `use gnu`. A command is never missing during a switch. Open: a real design would have packages own fixed links; SELinux labels for the new paths.

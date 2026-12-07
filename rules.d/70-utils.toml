@@ -1,0 +1,10 @@
+# An upgrade of coreutils and friends puts their real files back; this switches them again when
+# `dksysconf utils use zig` is chosen, and restores them when util-core or util-unix is removed.
+# Does nothing otherwise.
+
+[[task]]
+name        = "utils-apply"
+description = "Keep the chosen GNU or Zig tools in place"
+run         = ["/usr/sbin/dksysconf", "utils", "apply"]
+when        = ["/usr/bin"]
+needs       = ["/usr/sbin/dksysconf"]

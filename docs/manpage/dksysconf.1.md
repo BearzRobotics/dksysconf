@@ -16,6 +16,10 @@ dksysconf - set the system up after packages change: rebuild caches and database
 
 **dksysconf** [*OPTIONS*] **run** **--trigger** *DIR*...
 
+**dksysconf** [*OPTIONS*] **utils** **status** | **apply** | **use gnu**
+
+**dksysconf** [*OPTIONS*] **utils** **use zig** [**--shell**]
+
 # DESCRIPTION
 
 Packages put files on the disk. Some of them also need the system to notice those files: a database rebuilt, a cache made again. **dksysconf** does that work from small rule files that packages ship (**dksysconf.rule**(5)). apk decides *when*: its trigger scripts call **dksysconf run --trigger**. dksysconf decides *what* runs and *in which order*, runs it, records the result, and can run everything again (**run --all**) or say what is out of date (**check**).
@@ -56,6 +60,18 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 **check**
 : Say which tasks are due or failed last time, including a path whose owner or mode differs from its rule and a user who is not in a group, one line each on standard output, without running or writing anything. A task that is skipped (its program is not installed, it is disabled, it needs a running system, or it has nothing to do) is not due.
 
+**utils use zig** [**--shell**]
+: Use the commands of util-core and util-unix (*/opt/util-core/bin*, */opt/util-unix/bin*) in place of the system's GNU ones; with **--shell**, */bin/sh* too. Only names the system already has are switched, and */usr/bin/env* never is (Zig reads it to find the C library). No package changes: each switched path becomes a link to */usr/lib/utils/current/NAME* and the original is kept in */usr/lib/utils/gnu*. Experimental.
+
+**utils use gnu**
+: Put every original back and remove */usr/lib/utils*.
+
+**utils status**
+: Which tools are chosen and how many commands are switched.
+
+**utils apply**
+: Make the system match the choice again: after an upgrade put real files back, or after util-core or util-unix was removed. The **utils-apply** task runs it when */usr/bin* changes.
+
 **help**, **version**
 : Print the usage (standard output) or the version.
 
@@ -81,6 +97,9 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 
 **--version**
 : Print the version and exit.
+
+**--shell**
+: Belongs to **utils use zig**.
 
 **--all**, **--trigger**
 : Belong to **run**; see above. They cannot be combined, and **--all** takes no names.
@@ -120,6 +139,12 @@ When a task failed and there was also a rule error, the status is 1. **check** r
 */var/lib/dksysconf/lock*
 : The lock file.
 
+*/var/lib/dksysconf/utils.choice*
+: What **utils use** chose.
+
+*/usr/lib/utils/*
+: **current** (a link to **sets/zig** or **sets/gnu**), the two sets, and the kept originals in **gnu**.
+
 */var/log/dksysconf.log*
 : The log of the programs' output. Appended; when it passes 1 MiB it is renamed to *dksysconf.log.1* (one old log is kept) before the next run.
 
@@ -147,6 +172,12 @@ Try one task again after fixing its cause, and see what it would run first:
 
     dksysconf --dry-run run glib-schemas
     dksysconf run glib-schemas
+
+If the Zig tools stop the system from working, one command switches all of them back, from a recovery shell too:
+
+    busybox ln -sfn sets/gnu /usr/lib/utils/current
+
+**utils apply** leaves that alone; **utils use zig** switches to the Zig tools again.
 
 # DIAGNOSTICS
 

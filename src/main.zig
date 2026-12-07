@@ -15,6 +15,7 @@ pub const accounts = @import("accounts.zig");
 pub const rootfs = @import("rootfs.zig");
 pub const ensure = @import("ensure.zig");
 pub const engine = @import("engine.zig");
+pub const utils = @import("utils.zig");
 test {
     _ = @import("engine_test.zig");
 }
@@ -31,6 +32,10 @@ const usage =
     \\  run --trigger DIR...    run the tasks whose `when` names one of the directories
     \\  check                   say what is due or failed, change nothing; status 3 if something is
     \\  triggers                the directories the rules watch, one a line (apk trigger list)
+    \\  utils status            which of the GNU or the Zig tools are in use
+    \\  utils use zig [--shell] use util-core and util-unix for the system's commands (--shell: /bin/sh too)
+    \\  utils use gnu           put the GNU tools back
+    \\  utils apply             make the system match the choice again (what the apk trigger runs)
     \\  help, version
     \\
     \\options:
@@ -44,7 +49,7 @@ const usage =
     \\
 ;
 
-const Command = enum { list, status, show, run, check, triggers, help, version };
+const Command = enum { list, status, show, run, check, triggers, utils, help, version };
 
 const Parsed = struct {
     opts: engine.Options = .{},
@@ -53,6 +58,8 @@ const Parsed = struct {
     all: bool = false,
     trigger: bool = false,
     color: ?[]const u8 = null,
+    shell: bool = false,
+    utils_action: utils.Action = .status,
 };
 
 const ParseError = error{ Usage, OutOfMemory };
@@ -94,6 +101,8 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             p.all = true;
         } else if (std.mem.eql(u8, a, "--trigger")) {
             p.trigger = true;
+        } else if (std.mem.eql(u8, a, "--shell")) {
+            p.shell = true;
         } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
             p.command = .help;
             have_command = true;
@@ -119,6 +128,11 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
         return error.Usage;
     }
 
+    if (p.shell and p.command != .utils) {
+        try err.writeAll("dksysconf: --shell goes with `utils use zig`\n");
+        return error.Usage;
+    }
+
     const bad: ?[]const u8 = switch (p.command) {
         .list, .status, .check, .triggers => if (p.names.len > 0 or p.all or p.trigger) "takes no arguments" else null,
         .show => if (p.names.len != 1 or p.all or p.trigger) "takes one task name" else null,
@@ -127,6 +141,22 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             if (p.all and p.names.len > 0) break :blk "--all takes no names";
             if (p.trigger and p.names.len == 0) break :blk "--trigger needs at least one directory";
             if (!p.all and p.names.len == 0) break :blk "needs task names, --all, or --trigger DIR...";
+            break :blk null;
+        },
+        .utils => blk: {
+            const wrong = "takes status, apply, use zig [--shell] or use gnu";
+            if (p.all or p.trigger or p.names.len == 0) break :blk wrong;
+            const verb = p.names[0];
+            if (p.names.len == 1 and std.mem.eql(u8, verb, "status")) {
+                p.utils_action = .status;
+            } else if (p.names.len == 1 and std.mem.eql(u8, verb, "apply")) {
+                p.utils_action = .apply;
+            } else if (p.names.len == 2 and std.mem.eql(u8, verb, "use") and std.mem.eql(u8, p.names[1], "zig")) {
+                p.utils_action = .use_zig;
+            } else if (p.names.len == 2 and std.mem.eql(u8, verb, "use") and std.mem.eql(u8, p.names[1], "gnu")) {
+                p.utils_action = .use_gnu;
+            } else break :blk wrong;
+            if (p.shell and p.utils_action != .use_zig) break :blk "--shell goes with `use zig`";
             break :blk null;
         },
         .help, .version => null,
@@ -169,6 +199,8 @@ pub fn main(init: std.process.Init) !u8 {
             try out.print("dksysconf {s}\n", .{build_options.version});
             return engine.exit_ok;
         },
+        // not a task: no rules are read and no lock is taken, so that a rule can run `utils apply`
+        .utils => return utils.run(arena, io, .{ .root = p.opts.root, .dry_run = p.opts.dry_run, .shell = p.shell }, p.utils_action, out, err),
         else => {},
     }
 
@@ -184,7 +216,7 @@ pub fn main(init: std.process.Init) !u8 {
         .check => eng.check(),
         .triggers => eng.triggers(),
         .run => eng.run(if (p.all) .all else if (p.trigger) .{ .trigger = p.names } else .{ .names = p.names }),
-        .help, .version => unreachable,
+        .utils, .help, .version => unreachable,
     };
 }
 
@@ -217,5 +249,11 @@ test "argument parsing" {
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"--root"}, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "run", "x", "--", "arg" }, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{}, &w));
+    const u = try parseArgs(a.allocator(), &.{ "utils", "use", "zig", "--shell" }, &w);
+    try std.testing.expect(u.utils_action == .use_zig and u.shell);
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"utils"}, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "utils", "use", "bsd" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "utils", "use", "gnu", "--shell" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "list", "--shell" }, &w));
     try std.testing.expectEqual(Command.version, (try parseArgs(a.allocator(), &.{"--version"}, &w)).command);
 }
