@@ -86,8 +86,11 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 **--dry-run**
 : Print what would run (**NAME: would run: ARGV**) and write nothing: no state, no log, no lock.
 
+**-v**, **--verbose**
+: With **run**, also print each skipped task and why. Without it only tasks that ran are printed.
+
 **--color=***WHEN*
-: Color and emoji in the status lines (ok, skipped, FAILED, due, rule error): **auto** (the default: on when the stream is a terminal), **always** or **never**. Piped output and the log stay plain text.
+: Color and emoji in the status lines (ok, skipped, FAILED, due, rule error): **always** (the default, also into a pipe, since apk reads trigger output through one), **never**, or **auto** (only when the stream is a terminal). The log stays plain text.
 
 **--log** *FILE*, **--log=***FILE*
 : Append the programs' output to *FILE* (a path on the host) instead of */var/log/dksysconf.log* inside the root.
@@ -112,7 +115,7 @@ Standard output
 : The result of **list**, **status**, **show**, **check**, **help** and **version**.
 
 Standard error
-: Rule errors (**rule error: FILE:LINE: MESSAGE**), usage errors, and for **run** one line per task: **NAME: ok**, **NAME: skipped (REASON)** or **NAME: FAILED (REASON, see LOG)**. REASON for a failure is **exit N**, **killed by signal N**, **timed out after N s** or **could not start: ERRNO**. The programs' own output goes to the log, each task under a header line **== NAME: ARGV ==**.
+: Rule errors (**rule error: FILE:LINE: MESSAGE**), usage errors, and for **run** one line per task that ran: **NAME: ok** or **NAME: FAILED (REASON, see LOG)**. A skipped task prints **NAME: skipped (REASON)** only when it was named (**run** *NAME*), with **--verbose**, or when an earlier fatal failure stopped it. REASON for a failure is **exit N**, **killed by signal N**, **timed out after N s** or **could not start: ERRNO**. The programs' own output goes to the log, each task under a header line **== NAME: ARGV ==**.
 
 # EXIT STATUS
 
@@ -152,7 +155,7 @@ All of these are inside the root. Rule files are read in file-name order; only n
 
 # ENVIRONMENT
 
-dksysconf reads one environment variable, **NO_COLOR**: when it is set and not empty, **--color=auto** turns color and emoji off (**--color=always** still wins). A program it starts gets a cleaned environment: **PATH** (*/usr/sbin:/usr/bin:/sbin:/bin*), **LANG** (**C**) and the variables the rule's **env** table sets (which may override those two). Its standard input is */dev/null* and it runs in its own process group.
+dksysconf reads one environment variable, **NO_COLOR**: when it is set and not empty, color and emoji are off (**--color=always** still wins). A program it starts gets a cleaned environment: **PATH** (*/usr/sbin:/usr/bin:/sbin:/bin*), **LANG** (**C**) and the variables the rule's **env** table sets (which may override those two). Its standard input is */dev/null* and it runs in its own process group.
 
 # EXAMPLES
 
@@ -223,7 +226,7 @@ dksysconf installs no signal handlers. Interrupting it ends it with the default 
 
 # COMPATIBILITY
 
-Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.2.
+Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.3.
 
 # LIMITATIONS
 
@@ -263,4 +266,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.2 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.3 (the `version` in *build.zig.zon*).

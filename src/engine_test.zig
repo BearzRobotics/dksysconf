@@ -220,6 +220,12 @@ test "a missing needs is skipped, not failed; disabled is skipped; online is ski
     );
     var e = try f.engineFor(.{});
     try testing.expectEqual(engine.exit_ok, try e.run(.all));
+    try testing.expect(!has(f.errText(), "skipped")); // not asked for by name: nothing is said
+    var loud = try f.engineFor(.{ .verbose = true });
+    try testing.expectEqual(engine.exit_ok, try loud.run(.all));
+    try expectHas(f.errText(), "off: skipped (disabled)");
+    var named = try f.engineFor(.{});
+    try testing.expectEqual(engine.exit_ok, try named.run(.{ .names = &.{ "needs-tool", "off", "live" } }));
     try expectHas(f.errText(), "needs-tool: skipped (not installed)");
     try expectHas(f.errText(), "off: skipped (disabled)");
     try expectHas(f.errText(), "live: skipped (needs a running system)");
@@ -247,7 +253,7 @@ test "dirs: append and each, through --trigger, with the icon-theme filter" {
         \\run = ["/bin/sh", "-c", "echo \"icons: $1\" >> %R/marker", "x"]
         \\
     );
-    var e = try f.engineFor(.{});
+    var e = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e.run(.{ .trigger = &.{ "/usr/share/fonts/TTF", "/usr/share/icons/hicolor", "/usr/share/icons/not-a-theme", "/usr/share/icons/gone", "/etc/unrelated" } }));
     const m = try f.read("marker");
     defer testing.allocator.free(m);
@@ -258,19 +264,19 @@ test "dirs: append and each, through --trigger, with the icon-theme filter" {
     try testing.expect(!has(m, "OTF")); // not named by the trigger
 
     // a trigger whose directories do not exist: skipped, still success
-    var e2 = try f.engineFor(.{});
+    var e2 = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e2.run(.{ .trigger = &.{"/usr/share/icons/gone"} }));
     try expectHas(f.errText(), "icon-cache: skipped (nothing to do)");
 
     // --all expands the patterns: every font directory, every real theme
-    var e3 = try f.engineFor(.{});
+    var e3 = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e3.run(.all));
     const m2 = try f.read("marker");
     defer testing.allocator.free(m2);
     try expectHas(m2, "fonts: /usr/share/fonts /usr/share/fonts/OTF /usr/share/fonts/TTF\n");
 
     // nothing names this directory: not an error
-    var e4 = try f.engineFor(.{});
+    var e4 = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e4.run(.{ .trigger = &.{"/nowhere"} }));
 }
 
@@ -561,12 +567,12 @@ test "path: dry run changes nothing; missing is skipped; a link and an unknown u
         \\owner = "ghost"
         \\
     );
-    var d = try f.engineFor(.{ .dry_run = true });
+    var d = try f.engineFor(.{ .dry_run = true, .verbose = true });
     _ = try d.run(.all);
     try expectHas(f.errText(), "a-dry: would fix /usr/bin/tool: mode is 0755, want 0700");
     try testing.expectEqual(@as(u16, 0o755), try modeOf(f, "usr/bin/tool"));
 
-    var e = try f.engineFor(.{});
+    var e = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_failed, try e.run(.all));
     try expectHas(f.errText(), "b-missing: skipped (not installed)");
     try expectHas(f.errText(), "c-link: FAILED (the path is a symbolic link; refused)");
@@ -606,16 +612,16 @@ test "path with caps: setcap is an implied need; dry run says what it would run;
         \\caps = "cap_net_raw+ep"
         \\
     );
-    var e = try f.engineFor(.{});
+    var e = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e.run(.all)); // no setcap in the root: skipped
     try expectHas(f.errText(), "ping-caps: skipped (not installed)");
 
     try f.file("usr/bin/setcap", "stub");
     try f.chmod("/usr/bin/setcap", 0o755);
-    var d = try f.engineFor(.{ .dry_run = true });
+    var d = try f.engineFor(.{ .dry_run = true, .verbose = true });
     try testing.expectEqual(engine.exit_ok, try d.run(.all));
     try expectHas(f.errText(), "ping-caps: would run: /usr/bin/setcap cap_net_raw+ep /usr/bin/ping");
-    var c = try f.engineFor(.{});
+    var c = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_due, try c.check());
     try expectHas(f.out.written(), "ping-caps: due (never run)");
 }
@@ -639,13 +645,13 @@ test "member: already in the group is ok; unknown user or group fails; no usermo
         \\group = "ghosts"
         \\
     );
-    var e = try f.engineFor(.{});
+    var e = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e.run(.all));
     try expectHas(f.errText(), "a-already: skipped (not installed)"); // no usermod in the root yet
 
     try f.file("usr/bin/usermod", "stub");
     try f.chmod("/usr/bin/usermod", 0o755);
-    var e2 = try f.engineFor(.{});
+    var e2 = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_failed, try e2.run(.all));
     try expectHas(f.errText(), "a-already: ok\n");
     try expectHas(f.errText(), "b-ghost-user: FAILED (user 'ghost' does not exist)");
@@ -684,7 +690,7 @@ test "an /etc override can switch a path rule off" {
     try f.chmod("/etc/dksysconf/rules.d", 0o755);
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "etc/dksysconf/rules.d/off.toml", .data = "[[path]]\nname = \"tool\"\ndisabled = true\n" });
     try f.chmod("/etc/dksysconf/rules.d/off.toml", 0o644);
-    var e = try f.engineFor(.{});
+    var e = try f.engineFor(.{ .verbose = true });
     try testing.expectEqual(engine.exit_ok, try e.run(.all));
     try expectHas(f.errText(), "tool: skipped (disabled)");
     try testing.expectEqual(@as(u16, 0o755), try modeOf(f, "usr/bin/tool"));

@@ -32,6 +32,8 @@ pub const Options = struct {
     /// Run programs on the host without chroot (for tests, spec DKS-021).
     no_chroot: bool = false,
     dry_run: bool = false,
+    /// Say why each skipped task did not run, not only for tasks asked for by name.
+    verbose: bool = false,
     /// A log file on the host (`--log`); default is `default_log` inside the root.
     log_path: ?[]const u8 = null,
     /// The owner rule files must have; root unless a test says otherwise.
@@ -255,7 +257,9 @@ pub const Engine = struct {
             }
             const skip = try self.gate(p.task, p.dirs);
             if (skip) |why| {
-                try self.err.print("{s}{s}: skipped ({s}){s}\n", .{ term.pre(.err, .skipped), p.task.name, why.text(), term.post(.err) });
+                // Packages ship rules for tools that may not be installed: only a task asked for by name,
+                // or --verbose, says why it did not run.
+                if (sel == .names or self.opts.verbose) try self.err.print("{s}{s}: skipped ({s}){s}\n", .{ term.pre(.err, .skipped), p.task.name, why.text(), term.post(.err) });
                 continue;
             }
             if (!try self.runTask(p.task, p.dirs, log_fd)) {

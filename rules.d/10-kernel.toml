@@ -5,9 +5,9 @@ name        = "kmod-index"
 description = "Rebuild the module index (depmod) of each installed kernel"
 # One run for all kernels: a kernel directory is a kernel when it has modules.order.
 # The shell is the rule's choice (this loop has no argv form); dksysconf itself never uses one.
-run         = ["/bin/sh", "-c", 'rc=0; for d in /usr/lib/modules/*/; do [ -f "${d}modules.order" ] || continue; /usr/bin/depmod -a "$(basename "$d")" || rc=1; done; exit $rc']
+run         = ["/bin/sh", "-c", 'rc=0; for d in /usr/lib/modules/*/; do [ -f "${d}modules.order" ] || continue; /usr/sbin/depmod -a "$(basename "$d")" || rc=1; done; exit $rc']
 when        = ["/usr/lib/modules/*/extra"]
-needs       = ["/usr/bin/depmod", "/bin/sh"]
+needs       = ["/usr/sbin/depmod", "/bin/sh"]
 
 # kernel-keep: `stash` and `finish` must run at one moment of a package transaction, so the
 # kernel packages call them themselves. `prune` applies the limit and is safe to repeat.

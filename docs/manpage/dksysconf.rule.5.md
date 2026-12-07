@@ -168,7 +168,7 @@ Rules run as root; see **dksysconf**(1). A rule can name any program, including 
 
 # COMPATIBILITY
 
-The format is TOML 1.1 as read by toml-zig 0.3.0. It is not stable yet (version 0.1.0-rc.2): keys may be added or renamed before 1.0.
+The format is TOML 1.1 as read by toml-zig 0.3.0. It is not stable yet (version 0.1.0-rc.3): keys may be added or renamed before 1.0.
 
 # SEE ALSO
 
@@ -186,4 +186,4 @@ Copyright 2026 the dksysconf contributors. SPDX-License-Identifier: GPL-2.0-or-l
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.2.
+This manual describes dksysconf 0.1.0-rc.3.

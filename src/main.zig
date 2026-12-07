@@ -21,7 +21,7 @@ test {
 }
 
 const usage =
-    \\usage: dksysconf [--root DIR] [--no-chroot] [--dry-run] [--log FILE] [--color=WHEN] COMMAND
+    \\usage: dksysconf [--root DIR] [--no-chroot] [--dry-run] [-v] [--log FILE] [--color=WHEN] COMMAND
     \\
     \\commands:
     \\  list                    the tasks in the order they run, with their state
@@ -42,8 +42,9 @@ const usage =
     \\  --root DIR              work on the system under DIR (default /)
     \\  --no-chroot             run programs on the host, not inside DIR (for tests)
     \\  --dry-run               print what would run; run and write nothing
+    \\  -v, --verbose           run: also say which tasks were skipped, and why
     \\  --log FILE              the log file (default /var/log/dksysconf.log inside the root)
-    \\  --color=WHEN            auto (default: on a terminal), always or never; NO_COLOR turns color and emoji off
+    \\  --color=WHEN            always (default), never, or auto (only on a terminal); NO_COLOR turns color and emoji off
     \\
     \\exit status: 0 ok, 1 a task failed, 2 usage or a rule error, 3 check found something
     \\
@@ -97,6 +98,8 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             p.opts.no_chroot = true;
         } else if (std.mem.eql(u8, a, "--dry-run")) {
             p.opts.dry_run = true;
+        } else if (std.mem.eql(u8, a, "-v") or std.mem.eql(u8, a, "--verbose")) {
+            p.opts.verbose = true;
         } else if (std.mem.eql(u8, a, "--all")) {
             p.all = true;
         } else if (std.mem.eql(u8, a, "--trigger")) {
@@ -249,6 +252,7 @@ test "argument parsing" {
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"--root"}, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "run", "x", "--", "arg" }, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{}, &w));
+    try std.testing.expect((try parseArgs(a.allocator(), &.{ "run", "--all", "-v" }, &w)).opts.verbose);
     const u = try parseArgs(a.allocator(), &.{ "utils", "use", "zig", "--shell" }, &w);
     try std.testing.expect(u.utils_action == .use_zig and u.shell);
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"utils"}, &w));

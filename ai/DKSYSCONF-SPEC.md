@@ -127,7 +127,7 @@ dksysconf [--root DIR] [--no-chroot] [--dry-run] [--log FILE] COMMAND
 ```
 
 `NAME -- ARG...` passes ARG... to a built-in task (section 8). `--dry-run` prints what would run and writes nothing. Exit status: 0 everything asked ran or was
-skipped for a stated reason; 1 a task failed (the others still ran); 2 usage or a rule error; 3 `check` found something. Messages go to standard error, one line per task (`ok`,
+skipped for a stated reason; 1 a task failed (the others still ran); 2 usage or a rule error; 3 `check` found something. Messages go to standard error, one line per task that ran (a skipped one speaks only when named, or after a fatal failure; the user, 2026-12-07) (`ok`,
 `skipped (not installed)`, `FAILED (exit 1, see LOG)`); the program's own output goes to the log (`--log`, default `/var/log/dksysconf.log` inside the root, appended; 1 MiB then
 `.1`).
 

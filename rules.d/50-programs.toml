@@ -49,7 +49,7 @@ timeout     = 1800
 [[task]]
 name        = "selinux-policy"
 description = "Build the SELinux policy store and binary policy"
-run         = ["/bin/sh", "-c", 'd=/usr/share/selinux/targeted; mkdir -p /etc/selinux/targeted/policy /etc/selinux/targeted/contexts/files || exit 1; set -- -s targeted -n -b "$d/base.pp"; for m in "$d"/*.pp; do [ "$m" = "$d/base.pp" ] && continue; set -- "$@" -i "$m"; done; exec /usr/bin/semodule "$@"']
+run         = ["/bin/sh", "-c", 'd=/usr/share/selinux/targeted; mkdir -p /etc/selinux/targeted/policy /etc/selinux/targeted/contexts/files || exit 1; set -- -s targeted -n -i "$d/base.pp"; for m in "$d"/*.pp; do [ "$m" = "$d/base.pp" ] && continue; set -- "$@" -i "$m"; done; exec /usr/sbin/semodule "$@"']
 when        = ["/usr/share/selinux/targeted"]
-needs       = ["/usr/bin/semodule", "/usr/share/selinux/targeted/base.pp", "/bin/sh"]
+needs       = ["/usr/sbin/semodule", "/usr/share/selinux/targeted/base.pp", "/bin/sh"]
 timeout     = 900
