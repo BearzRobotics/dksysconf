@@ -27,7 +27,7 @@ const choice_file = "/var/lib/dksysconf/utils.choice";
 const sources = [_][]const u8{ "/opt/util-core/bin", "/opt/util-unix/bin" };
 const system_dirs = [_][]const u8{ "/usr/bin", "/usr/sbin" };
 /// Always the original. Zig reads /usr/bin/env to learn which C library a system
-/// has and takes a statically linked one to mean glibc.
+/// has; for a statically linked one it warns on every native build and assumes musl.
 const kept = [_][]const u8{"env"};
 
 pub const Action = enum { status, apply, use_zig, use_gnu };
