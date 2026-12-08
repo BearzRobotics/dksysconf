@@ -61,7 +61,7 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 : Say which tasks are due or failed last time, including a path whose owner or mode differs from its rule and a user who is not in a group, one line each on standard output, without running or writing anything. A task that is skipped (its program is not installed, it is disabled, it needs a running system, or it has nothing to do) is not due.
 
 **utils use zig** [**--shell**]
-: Use the commands of util-core and util-unix (*/opt/util-core/bin*, */opt/util-unix/bin*) in place of the system's GNU ones; with **--shell**, */bin/sh* too. Only names the system already has are switched, and */usr/bin/env* never is (Zig reads it to find the C library). No package changes: each switched path becomes a link to */usr/lib/utils/current/NAME* and the original is kept in */usr/lib/utils/gnu*. Experimental.
+: Use the commands of util-core and util-unix (*/opt/util-core/bin*, */opt/util-unix/bin*) in place of the system's GNU ones; with **--shell**, */bin/sh* too. Only names the system already has are switched. That includes */usr/bin/env*: Zig reads it to find the C library, and with a statically linked one it warns (**encountered StaticElfFile**) and assumes musl, which is right here. No package changes: each switched path becomes a link to */usr/lib/utils/current/NAME* and the original is kept in */usr/lib/utils/gnu*. Experimental.
 
 **utils use gnu**
 : Put every original back and remove */usr/lib/utils*.
@@ -226,7 +226,7 @@ dksysconf installs no signal handlers. Interrupting it ends it with the default 
 
 # COMPATIBILITY
 
-Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.3.
+Linux only (it uses **statx**(2), **pidfd_open**(2), **flock**(2) and **chroot**(2) directly). It builds as a static program with musl, and with Zig 0.17.1 or newer. The command line and the rule format are not yet stable: the version is 0.1.0-rc.4.
 
 # LIMITATIONS
 
@@ -266,4 +266,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.3 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.4 (the `version` in *build.zig.zon*).

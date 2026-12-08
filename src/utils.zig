@@ -26,9 +26,6 @@ const link_prefix = "../lib/utils/current/";
 const choice_file = "/var/lib/dksysconf/utils.choice";
 const sources = [_][]const u8{ "/opt/util-core/bin", "/opt/util-unix/bin" };
 const system_dirs = [_][]const u8{ "/usr/bin", "/usr/sbin" };
-/// Always the original. Zig reads /usr/bin/env to learn which C library a system
-/// has; for a statically linked one it warns on every native build and assumes musl.
-const kept = [_][]const u8{"env"};
 
 pub const Action = enum { status, apply, use_zig, use_gnu };
 
@@ -150,8 +147,7 @@ fn isOurs(c: *Ctx, name: []const u8, sys: []const u8) Error!bool {
 fn wanted(c: *Ctx, choice: Choice) Error![]const Command {
     var list: std.ArrayList(Command) = .empty;
     for (sources) |dir| {
-        next: for (try listDir(c, try c.host("{s}", .{dir}))) |name| {
-            for (kept) |k| if (std.mem.eql(u8, name, k)) continue :next;
+        for (try listDir(c, try c.host("{s}", .{dir}))) |name| {
             if (!choice.shell and std.mem.eql(u8, name, "sh")) continue;
             const source = try std.fmt.allocPrint(c.arena, "{s}/{s}", .{ dir, name });
             const info = fsinfo.stat(try c.host("{s}", .{source}), false) catch continue;
@@ -405,7 +401,7 @@ test "switch, upgrade, switch back by hand, restore" {
     try testing.expectEqual(0, try f.do(.use_zig, false));
     try f.expectText("usr/bin/ls", "zig");
     try f.expectText("usr/sbin/chroot", "zig");
-    try f.expectText("usr/bin/env", "gnu"); // kept
+    try f.expectText("usr/bin/env", "zig"); // env too (the user, 2026-12-07)
     try f.expectLink("usr/bin/sh", "dash"); // not asked for
     try testing.expectError(error.FileNotFound, f.tmp.dir.access(testing.io, "usr/bin/arch", .{})); // the system had none
     try f.expectText("usr/lib/utils/gnu/ls", "gnu");
