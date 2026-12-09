@@ -210,3 +210,28 @@ Open:
 The user's request: try util-core and util-unix, the shell included, as the system's commands on a test machine. A command of its own, not a task: it reads no rules and takes no lock, so that
 the `utils-apply` rule (rules.d/70-utils.toml) can run `utils apply` from a trigger. The layout and the rules are in `src/utils.zig` and dksysconf(1). No package changes (section 7): the
 originals are kept aside and put back by `use gnu`. A command is never missing during a switch. Open: a real design would have packages own fixed links; SELinux labels for the new paths.
+
+## 13. `configs`: new versions of changed configuration files (2026-12-08)
+
+apk keeps a changed file and puts the package's version beside it as `FILE.apk-new`. `dksysconf configs` goes through those under `/etc`: keep (the default), override (backup as `FILE.apk-old`;
+written into the existing file, so owner, mode and SELinux label stay), diff, edit, skip. No "amend" (merging): the user's decision. `/etc/dksysconf/configs.toml` sets `mode`, `default` and per-file
+answers; `DKSYSCONF_CONFIGS` replaces `mode`, and `ask` forces a question for every file. Without a terminal nothing is asked. The account files and fstab are replaced only on a person's answer.
+Package scripts and updates never prompt; `configs notice` says how many wait. Links and non-regular files are left alone.
+
+
+
+## 14. `restarts` and the initramfs (2026-12-08)
+
+`dksysconf restarts` reads /proc for programs and libraries under /usr that were replaced, names the dinit service whose `command` the process is, and says when a newer distribution kernel is installed. It restarts
+nothing. The apk trigger ends with `configs notice` and `restarts notice`. The `initramfs` task (`kernel-keep initramfs`) remakes the initramfs of the packaged kernels when a hook, the policy or the splash theme changes.
+\n
+## 15. `snapshot`: going back after a bad upgrade (design agreed 2026-12-08, not written)
+
+- `dksysconf snapshot create|list|restore ID|delete ID`; an apk `commit_hooks.d` script takes one before each transaction (and `post-commit` prunes).
+- btrfs and ZFS first; rsync later. For ext4 and XFS, LVM thin snapshots when that layout is offered (XFS on a plain partition could use reflink copies).
+- `/etc/dksysconf/snapshots.toml`: `enabled = "auto"|"yes"|"no"` (auto: btrfs and ZFS), `keep = 5`, `on_failure = "warn"` (default) or `"stop"`.
+- Layout (asked of dkinstaller, whole disk with dklilo first): btrfs `@`, `@home`, `@log`, `@cache`, `@snapshots`; ZFS `rpool/ROOT/fenriros`, `rpool/home`, `rpool/var` (canmount=off), `rpool/var/log`, `rpool/var/cache`; `/boot` a plain ext4 partition.
+- A snapshot saves the matching kernel and initramfs from `/boot`; restore puts them back and refuses when it cannot match.
+- Names never change: restore renames the current root aside ("before restore") and gives a writable copy of the snapshot its name, in the initramfs at the next boot; a "previous system" boot entry asks for it when the system does not start.
+- `/home`, logs and the cache are not rolled back; the rest of `/var` is, and the tool says so. The apk database is part of the system.
+- To fix first: the ZFS mount service must run before anything that writes to `/var/log`.

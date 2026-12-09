@@ -22,3 +22,16 @@ name        = "kernel-keep-prune-linux-lts"
 description = "Apply the kept-kernels limit for the linux-lts package"
 run         = ["/usr/sbin/kernel-keep", "prune", "linux-lts"]
 needs       = ["/usr/sbin/kernel-keep", "/usr/lib/kernel-keep/linux-lts.manifest"]
+
+# The initramfs carries copies: hooks, the SELinux policy, the splash theme. When one of those changes, the image has to be made
+# again. kernel-keep knows which kernels are the distribution's; your own and the retained ones are not touched. `online`: an image
+# being built or installed gets its initramfs from the tool doing that.
+[[task]]
+name        = "initramfs"
+description = "Remake the initramfs of the installed kernels"
+run         = ["/usr/sbin/kernel-keep", "initramfs"]
+when        = ["/usr/lib/dkinitramfs", "/usr/lib/dkinitramfs/hooks/*", "/usr/share/selinux/targeted", "/usr/share/plymouth/themes/*"]
+needs       = ["/usr/sbin/kernel-keep", "/usr/sbin/dkinitramfs"]
+after       = ["kmod-index", "selinux-policy"]
+online      = true
+timeout     = 900

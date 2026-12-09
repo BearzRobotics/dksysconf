@@ -16,6 +16,8 @@ pub const rootfs = @import("rootfs.zig");
 pub const ensure = @import("ensure.zig");
 pub const engine = @import("engine.zig");
 pub const utils = @import("utils.zig");
+pub const configs = @import("configs.zig");
+pub const restarts = @import("restarts.zig");
 test {
     _ = @import("engine_test.zig");
 }
@@ -36,6 +38,10 @@ const usage =
     \\  utils use zig [--shell] use util-core and util-unix for the system's commands (--shell: /bin/sh too)
     \\  utils use gnu           put the GNU tools back
     \\  utils apply             make the system match the choice again (what the apk trigger runs)
+    \\  configs                 decide about the new versions of changed files in /etc (FILE.apk-new)
+    \\  configs list            the files that have one waiting
+    \\  configs notice          say how many are waiting, if any (what the apk trigger runs)
+    \\  restarts [notice]       what still runs files an upgrade replaced (reports only)
     \\  help, version
     \\
     \\options:
@@ -50,7 +56,7 @@ const usage =
     \\
 ;
 
-const Command = enum { list, status, show, run, check, triggers, utils, help, version };
+const Command = enum { list, status, show, run, check, triggers, utils, configs, restarts, help, version };
 
 const Parsed = struct {
     opts: engine.Options = .{},
@@ -61,6 +67,8 @@ const Parsed = struct {
     color: ?[]const u8 = null,
     shell: bool = false,
     utils_action: utils.Action = .status,
+    configs_action: configs.Action = .review,
+    restarts_action: restarts.Action = .list,
 };
 
 const ParseError = error{ Usage, OutOfMemory };
@@ -162,6 +170,21 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             if (p.shell and p.utils_action != .use_zig) break :blk "--shell goes with `use zig`";
             break :blk null;
         },
+        .configs => blk: {
+            const wrong = "takes nothing, list or notice";
+            if (p.all or p.trigger or p.names.len > 1) break :blk wrong;
+            if (p.names.len == 1) p.configs_action = std.meta.stringToEnum(configs.Action, p.names[0]) orelse break :blk wrong;
+            break :blk null;
+        },
+        .restarts => blk: {
+            const wrong = "takes nothing or notice";
+            if (p.all or p.trigger or p.names.len > 1) break :blk wrong;
+            if (p.names.len == 1) {
+                if (!std.mem.eql(u8, p.names[0], "notice")) break :blk wrong;
+                p.restarts_action = .notice;
+            }
+            break :blk null;
+        },
         .help, .version => null,
     };
     if (bad) |why| {
@@ -204,6 +227,20 @@ pub fn main(init: std.process.Init) !u8 {
         },
         // not a task: no rules are read and no lock is taken, so that a rule can run `utils apply`
         .utils => return utils.run(arena, io, .{ .root = p.opts.root, .dry_run = p.opts.dry_run, .shell = p.shell }, p.utils_action, out, err),
+        // not a task either: it asks a person, and takes no lock
+        .configs => {
+            var in_buf: [1024]u8 = undefined;
+            var in_r = std.Io.File.stdin().reader(io, &in_buf);
+            return configs.run(arena, io, init.gpa, .{
+                .root = p.opts.root,
+                .dry_run = p.opts.dry_run,
+                .tty = std.Io.File.stdin().isTty(io) catch false,
+                .env = init.environ_map.get("DKSYSCONF_CONFIGS"),
+                .editor = init.environ_map.get("VISUAL") orelse init.environ_map.get("EDITOR") orelse "edit",
+            }, p.configs_action, &in_r.interface, out, err);
+        },
+        // about the running system only: --root has nothing to say here
+        .restarts => return if (std.mem.eql(u8, p.opts.root, "/")) restarts.run(arena, io, .{}, p.restarts_action, out) else engine.exit_ok,
         else => {},
     }
 
@@ -219,7 +256,7 @@ pub fn main(init: std.process.Init) !u8 {
         .check => eng.check(),
         .triggers => eng.triggers(),
         .run => eng.run(if (p.all) .all else if (p.trigger) .{ .trigger = p.names } else .{ .names = p.names }),
-        .utils, .help, .version => unreachable,
+        .utils, .configs, .restarts, .help, .version => unreachable,
     };
 }
 
@@ -259,5 +296,10 @@ test "argument parsing" {
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "utils", "use", "bsd" }, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "utils", "use", "gnu", "--shell" }, &w));
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "list", "--shell" }, &w));
+    try std.testing.expectEqual(configs.Action.review, (try parseArgs(a.allocator(), &.{"configs"}, &w)).configs_action);
+    try std.testing.expectEqual(configs.Action.list, (try parseArgs(a.allocator(), &.{ "configs", "list" }, &w)).configs_action);
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "configs", "merge" }, &w));
+    try std.testing.expectEqual(restarts.Action.notice, (try parseArgs(a.allocator(), &.{ "restarts", "notice" }, &w)).restarts_action);
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "restarts", "now" }, &w));
     try std.testing.expectEqual(Command.version, (try parseArgs(a.allocator(), &.{"--version"}, &w)).command);
 }

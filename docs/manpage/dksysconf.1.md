@@ -20,13 +20,17 @@ dksysconf - set the system up after packages change: rebuild caches and database
 
 **dksysconf** [*OPTIONS*] **utils** **use zig** [**--shell**]
 
+**dksysconf** [*OPTIONS*] **configs** [**list** | **notice**]
+
+**dksysconf** **restarts** [**notice**]
+
 # DESCRIPTION
 
 Packages put files on the disk. Some of them also need the system to notice those files: a database rebuilt, a cache made again. **dksysconf** does that work from small rule files that packages ship (**dksysconf.rule**(5)). apk decides *when*: its trigger scripts call **dksysconf run --trigger**. dksysconf decides *what* runs and *in which order*, runs it, records the result, and can run everything again (**run --all**) or say what is out of date (**check**).
 
 It can work on another root (**--root**): an image being built, the installer's target, a rescue mount.
 
-It does not install, remove or upgrade packages, does not reinstall the boot loader, does not restart services, and does not rewrite configuration that people own. It does not read apk's database. It needs nothing but the C library: no D-Bus, no systemd, no network.
+It does not install, remove or upgrade packages, does not reinstall the boot loader, does not restart services, and does not rewrite configuration that people own unless asked to (**configs**). It does not read apk's database. It needs nothing but the C library: no D-Bus, no systemd, no network.
 
 A task is one unit of work: a program to run (never through a shell) with a reason to run it. Every task is safe to run again.
 
@@ -62,6 +66,21 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 
 **utils use zig** [**--shell**]
 : Use the commands of util-core and util-unix (*/opt/util-core/bin*, */opt/util-unix/bin*) in place of the system's GNU ones; with **--shell**, */bin/sh* too. Only names the system already has are switched. That includes */usr/bin/env*: Zig reads it to find the C library, and with a statically linked one it warns (**encountered StaticElfFile**) and assumes musl, which is right here. No package changes: each switched path becomes a link to */usr/lib/utils/current/NAME* and the original is kept in */usr/lib/utils/gnu*. Experimental.
+
+**configs**
+: Decide about the new versions apk leaves beside configuration files you changed (*FILE.apk-new*, under */etc*). For each one: **k**eep yours and remove the new file; **o**verride yours with the new one (yours is saved as *FILE.apk-old*; owner, mode and label stay); **d**iff shows the difference; **e**dit opens both files in the editor (**VISUAL**, **EDITOR**, else **edit**); **s**kip leaves it for later; **q**uit. Enter keeps. A new version identical to yours is removed without asking. */etc/passwd*, *shadow*, *group*, *gshadow* and *fstab* are never replaced unless a person answers. Without a terminal nothing is asked and the file stays.
+
+**configs list**
+: The files that have a new version waiting, one a line.
+
+**configs notice**
+: One line saying how many are waiting; nothing when there are none. Changes nothing.
+
+**restarts**
+: What still runs files an upgrade replaced: dinit services (by name), other processes, init itself, and whether a newer distribution kernel than the running one is installed. It reports and restarts nothing. It looks only at the running system and needs root to see every process.
+
+**restarts notice**
+: One line when something needs a restart; nothing otherwise.
 
 **utils use gnu**
 : Put every original back and remove */usr/lib/utils*.
@@ -155,6 +174,16 @@ All of these are inside the root. Rule files are read in file-name order; only n
 
 # ENVIRONMENT
 
+**DKSYSCONF_CONFIGS**
+: **ask**, **keep**, **override** or **skip**: replaces **mode** of *configs.toml* for **configs**. **ask** also sets the per-file answers aside, so every file is asked about.
+
+*/etc/dksysconf/configs.toml*, all keys optional:
+
+    mode = "ask"           # ask, keep, override or skip
+    default = "keep"       # what Enter chooses: keep, override or skip
+    [files]
+    "/etc/ssh/sshd_config" = "keep"
+
 dksysconf reads one environment variable, **NO_COLOR**: when it is set and not empty, color and emoji are off (**--color=always** still wins). A program it starts gets a cleaned environment: **PATH** (*/usr/sbin:/usr/bin:/sbin:/bin*), **LANG** (**C**) and the variables the rule's **env** table sets (which may override those two). Its standard input is */dev/null* and it runs in its own process group.
 
 # EXAMPLES
@@ -178,7 +207,7 @@ Try one task again after fixing its cause, and see what it would run first:
 
 If the Zig tools stop the system from working, one command switches all of them back, from a recovery shell too:
 
-    busybox ln -sfn sets/gnu /usr/lib/utils/current
+    /usr/lib/utils/gnu/ln -sfn sets/gnu /usr/lib/utils/current
 
 **utils apply** leaves that alone; **utils use zig** switches to the Zig tools again.
 
