@@ -12,7 +12,7 @@
 //! DKSYSCONF_CONFIGS in the environment replaces `mode`; "ask" also sets the
 //! per-file answers aside, so that every file is asked about. Without a
 //! terminal nothing is asked: a file that needs an answer is left where it is.
-//! The account files and fstab are never replaced unless a person says so.
+//! The account files, sudoers and fstab are never replaced unless a person says so.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -27,7 +27,7 @@ const backup_suffix = ".apk-old";
 const limit = 8 << 20;
 
 /// Replacing one of these can lock everybody out or stop the boot.
-const guarded = [_][]const u8{ "/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow", "/etc/fstab" };
+const guarded = [_][]const u8{ "/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow", "/etc/sudoers", "/etc/fstab" };
 
 pub const Action = enum { review, list, notice };
 pub const Mode = enum { ask, keep, override, skip };
@@ -270,7 +270,13 @@ fn ask(c: *Ctx, path: []const u8, current: [:0]const u8, new: [:0]const u8) Erro
             'e' => {
                 try c.out.writeAll("Your file and the new one open together. Save what you want in yours, then choose keep.\n");
                 try c.out.flush();
-                try program(c, &.{ c.opts.editor, current, new });
+                // VISUAL and EDITOR may carry options ("vim -f")
+                var argv: std.ArrayList([]const u8) = .empty;
+                var words = std.mem.tokenizeScalar(u8, c.opts.editor, ' ');
+                while (words.next()) |w| try argv.append(c.arena, w);
+                if (argv.items.len == 0) try argv.append(c.arena, "edit");
+                try argv.appendSlice(c.arena, &.{ current, new });
+                try program(c, argv.items);
                 if (try same(c, current, new)) {
                     _ = linux.unlink(new);
                     try c.out.print("{s}: the two are the same now\n", .{path});
@@ -345,6 +351,8 @@ fn replace(c: *Ctx, path: []const u8, current: [:0]const u8, new: [:0]const u8) 
     defer _ = linux.close(bfd);
     _ = linux.fchown(bfd, info.uid, info.gid);
     _ = linux.fchmod(bfd, info.mode);
+    // a copy of shadow must not be more readable than shadow
+    copyLabel(current, bfd);
     if (!writeAll(bfd, old_text) or linux.errno(linux.fsync(bfd)) != .SUCCESS) {
         try c.fail("{s}{s}: cannot write the backup; nothing changed", .{ path, backup_suffix });
         return false;
@@ -363,6 +371,18 @@ fn replace(c: *Ctx, path: []const u8, current: [:0]const u8, new: [:0]const u8) 
     }
     _ = linux.unlink(new);
     return true;
+}
+
+/// The SELinux label of `from`, put on the open file `to`. Nothing happens without SELinux.
+fn copyLabel(from: [:0]const u8, to: linux.fd_t) void {
+    const opened = linux.open(from, .{ .ACCMODE = .RDONLY, .NOFOLLOW = true, .NONBLOCK = true, .CLOEXEC = true }, 0);
+    if (linux.errno(opened) != .SUCCESS) return;
+    const fd: linux.fd_t = @intCast(opened);
+    defer _ = linux.close(fd);
+    var label: [256]u8 = undefined;
+    const n = linux.fgetxattr(fd, "security.selinux", &label, label.len);
+    if (linux.errno(n) != .SUCCESS) return;
+    _ = linux.fsetxattr(to, "security.selinux", &label, n, 0);
 }
 
 fn writeAll(fd: linux.fd_t, data: []const u8) bool {

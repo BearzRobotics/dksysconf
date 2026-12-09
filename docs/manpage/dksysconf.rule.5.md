@@ -90,7 +90,7 @@ Same common keys as a path rule.
 | **user** | string | required | The user. |
 | **group** | string | required | The group the user must be in. |
 
-If the user is not yet in the group (listed in */etc/group*, or the group is the user's primary group), the task runs **usermod -a -G** *GROUP* *USER* inside the root; otherwise it does nothing. Needs */usr/bin/usermod* in the root, or the task is skipped. A user or group that does not exist fails the task. dksysconf does not edit */etc/group* itself.
+If the user is not yet in the group (listed in */etc/group*, or the group is the user's primary group), the task runs **usermod -a -G** *GROUP* *USER* inside the root; otherwise it does nothing. Needs *usermod* (*/usr/sbin/usermod* or */usr/bin/usermod*) in the root, or the task is skipped. A user or group that does not exist fails the task. dksysconf does not edit */etc/group* itself.
 
 # EXAMPLES
 

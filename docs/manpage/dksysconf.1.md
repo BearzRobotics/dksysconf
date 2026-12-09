@@ -68,7 +68,7 @@ A task is one unit of work: a program to run (never through a shell) with a reas
 : Use the commands of util-core and util-unix (*/opt/util-core/bin*, */opt/util-unix/bin*) in place of the system's GNU ones; with **--shell**, */bin/sh* too. Only names the system already has are switched. That includes */usr/bin/env*: Zig reads it to find the C library, and with a statically linked one it warns (**encountered StaticElfFile**) and assumes musl, which is right here. No package changes: each switched path becomes a link to */usr/lib/utils/current/NAME* and the original is kept in */usr/lib/utils/gnu*. Experimental.
 
 **configs**
-: Decide about the new versions apk leaves beside configuration files you changed (*FILE.apk-new*, under */etc*). For each one: **k**eep yours and remove the new file; **o**verride yours with the new one (yours is saved as *FILE.apk-old*; owner, mode and label stay); **d**iff shows the difference; **e**dit opens both files in the editor (**VISUAL**, **EDITOR**, else **edit**); **s**kip leaves it for later; **q**uit. Enter keeps. A new version identical to yours is removed without asking. */etc/passwd*, *shadow*, *group*, *gshadow* and *fstab* are never replaced unless a person answers. Without a terminal nothing is asked and the file stays.
+: Decide about the new versions apk leaves beside configuration files you changed (*FILE.apk-new*, under */etc*). For each one: **k**eep yours and remove the new file; **o**verride yours with the new one (yours is saved as *FILE.apk-old*; owner, mode and label stay); **d**iff shows the difference; **e**dit opens both files in the editor (**VISUAL**, **EDITOR**, else **edit**); **s**kip leaves it for later; **q**uit. Enter keeps. A new version identical to yours is removed without asking. */etc/passwd*, *shadow*, *group*, *gshadow*, *sudoers* and *fstab* are never replaced unless a person answers. Without a terminal nothing is asked and the file stays.
 
 **configs list**
 : The files that have a new version waiting, one a line.
@@ -175,7 +175,7 @@ All of these are inside the root. Rule files are read in file-name order; only n
 # ENVIRONMENT
 
 **DKSYSCONF_CONFIGS**
-: **ask**, **keep**, **override** or **skip**: replaces **mode** of *configs.toml* for **configs**. **ask** also sets the per-file answers aside, so every file is asked about.
+: **ask**, **keep**, **override** or **skip**: replaces **mode** of *configs.toml* for **configs**. **ask** also sets the per-file answers aside, so every file is asked about. **sudo** drops the environment: write **sudo DKSYSCONF_CONFIGS=ask dksysconf configs**.
 
 */etc/dksysconf/configs.toml*, all keys optional:
 
@@ -295,4 +295,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.4 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.5 (the `version` in *build.zig.zon*).

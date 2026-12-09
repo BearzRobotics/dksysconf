@@ -679,6 +679,18 @@ test "member: check says who is missing; dry run prints the usermod call" {
     try expectHas(f.errText(), "me-in-kvm: would run: /usr/bin/usermod -a -G kvm me");
 }
 
+test "member: usermod in /usr/sbin is found" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    try accountFiles(f);
+    try f.file("usr/sbin/usermod", "stub");
+    try f.chmod("/usr/sbin/usermod", 0o755);
+    try f.rules("m.toml", "[[member]]\nname = \"me-in-kvm\"\nuser = \"me\"\ngroup = \"kvm\"\n");
+    var d = try f.engineFor(.{ .dry_run = true });
+    try testing.expectEqual(engine.exit_ok, try d.run(.all));
+    try expectHas(f.errText(), "me-in-kvm: would run: /usr/sbin/usermod -a -G kvm me");
+}
+
 test "an /etc override can switch a path rule off" {
     const f = try Fixture.init();
     defer f.deinit();

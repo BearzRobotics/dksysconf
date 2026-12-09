@@ -96,7 +96,7 @@ after = ["sysusers"]                               # the group may be created by
 name  = "libvirt-member"
 user  = "qemu"
 group = "kvm"
-needs = ["/usr/bin/usermod"]
+needs = ["/usr/sbin/usermod"]
 ```
 
 - **owner, group, mode, caps** are each optional, but a `[[path]]` has at least one. A key that is absent is left as it is.
@@ -108,7 +108,7 @@ needs = ["/usr/bin/usermod"]
   run (an upgrade replaces the file and drops its capabilities) or the task never ran. The state of the last run does not otherwise matter: this is what repairing means.
 - **`caps` needs `setcap`:** `/usr/bin/setcap` is an implied `needs`; if it is missing the task is skipped, not failed.
 - **A member rule** runs `usermod -a -G GROUP USER` inside the root, unless the user is already in the group (a supplementary member in `/etc/group`, or the primary group in `/etc/passwd`),
-  so it is safe to repeat. `/usr/bin/usermod` is an implied `needs`. A user or group that does not exist fails the task with a message naming it. Due: the user is not in the group.
+  so it is safe to repeat. `/usr/sbin/usermod` or `/usr/bin/usermod` (the first that exists) is an implied `needs`. A user or group that does not exist fails the task with a message naming it. Due: the user is not in the group.
 - **No direct edit of `/etc/group`** in this phase. It is state the shadow tools own (locking, `/etc/gshadow`, labels); where `usermod` is not installed the task is skipped.
   A fallback for minimal roots may come later, with the locking.
 
@@ -215,7 +215,7 @@ originals are kept aside and put back by `use gnu`. A command is never missing d
 
 apk keeps a changed file and puts the package's version beside it as `FILE.apk-new`. `dksysconf configs` goes through those under `/etc`: keep (the default), override (backup as `FILE.apk-old`;
 written into the existing file, so owner, mode and SELinux label stay), diff, edit, skip. No "amend" (merging): the user's decision. `/etc/dksysconf/configs.toml` sets `mode`, `default` and per-file
-answers; `DKSYSCONF_CONFIGS` replaces `mode`, and `ask` forces a question for every file. Without a terminal nothing is asked. The account files and fstab are replaced only on a person's answer.
+answers; `DKSYSCONF_CONFIGS` replaces `mode`, and `ask` forces a question for every file. Without a terminal nothing is asked. The account files, sudoers and fstab are replaced only on a person's answer.
 Package scripts and updates never prompt; `configs notice` says how many wait. Links and non-regular files are left alone.
 
 

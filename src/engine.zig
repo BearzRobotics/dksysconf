@@ -24,7 +24,8 @@ const linux = std.os.linux;
 
 pub const default_log = "/var/log/dksysconf.log";
 const setcap_path = "/usr/bin/setcap";
-const usermod_path = "/usr/bin/usermod";
+// shadow installs usermod in /usr/sbin on some systems (FenrirOS) and /usr/bin on others; the first one found is used.
+const usermod_paths = [_][]const u8{ "/usr/sbin/usermod", "/usr/bin/usermod" };
 
 pub const Options = struct {
     /// The directory standing for `/`.
@@ -177,7 +178,15 @@ pub const Engine = struct {
             };
             runner.closeFd(fd);
         }
-        if (task.member != null and !fsinfo.exists(try glob.inRoot(self.arena, self.opts.root, usermod_path))) return .not_installed;
+        if (task.member != null and (try self.findUsermod()) == null) return .not_installed;
+        return null;
+    }
+
+    /// The path (inside the root) of usermod, or null when the root has none.
+    fn findUsermod(self: *const Engine) Allocator.Error!?[]const u8 {
+        for (usermod_paths) |candidate| {
+            if (fsinfo.exists(try glob.inRoot(self.arena, self.opts.root, candidate))) return candidate;
+        }
         return null;
     }
 
@@ -395,6 +404,7 @@ pub const Engine = struct {
             .no_user => fail = try std.fmt.allocPrint(self.arena, "user '{s}' does not exist", .{m.user}),
             .no_group => fail = try std.fmt.allocPrint(self.arena, "group '{s}' does not exist", .{m.group}),
             .not_member => {
+                const usermod_path = (try self.findUsermod()) orelse usermod_paths[0];
                 const argv: []const []const u8 = &.{ usermod_path, "-a", "-G", m.group, m.user };
                 if (self.opts.dry_run) {
                     try self.err.print("{s}: would run: {s} -a -G {s} {s}\n", .{ task.name, usermod_path, m.group, m.user });
