@@ -1,0 +1,7 @@
+# PAM files in /etc that hide what a package now ships in /usr/lib/pam.d.
+[[task]]
+name        = "pam-selinux"
+description = "Add pam_selinux to a local /etc/pam.d/greetd that lacks it"
+run         = ["/usr/libexec/dksysconf/pam-selinux"]
+watch       = ["/usr/lib/pam.d/greetd"]
+needs       = ["/usr/libexec/dksysconf/pam-selinux", "/usr/lib/security/pam_selinux.so", "/etc/pam.d/greetd"]

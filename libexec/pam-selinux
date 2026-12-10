@@ -1,0 +1,32 @@
+#!/bin/sh
+# A file in /etc/pam.d replaces the package's /usr/lib/pam.d file, so a copy made before the package gained pam_selinux
+# (dkbuild's images write one for greetd) keeps the whole desktop session in the greeter's SELinux domain, and an
+# enforcing boot fails. Add the two lines to such a copy: `close` before its first session line, `open` after its last.
+# Everything else in it stays. The old file is kept as NAME.before-selinux.
+# usage: pam-selinux [ETC_FILE VENDOR_FILE]   (for tests; default: greetd's)
+set -eu
+etc=${1:-/etc/pam.d/greetd}
+vendor=${2:-/usr/lib/pam.d/greetd}
+
+# nothing to do without an override, or if the package does not use pam_selinux, or the override already names it
+# (also in a comment: someone who took it out on purpose can leave a note saying so)
+[ -f "$etc" ] && [ -f "$vendor" ] || exit 0
+grep -q '^session.*pam_selinux\.so' "$vendor" || exit 0
+if grep -q 'pam_selinux' "$etc"; then exit 0; fi
+if ! grep -q '^-\{0,1\}session[[:space:]]' "$etc"; then
+    echo "pam-selinux: $etc has no session lines, left as it is" >&2
+    exit 1
+fi
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+last=$(grep -n '^-\{0,1\}session[[:space:]]' "$etc" | tail -n 1 | cut -d: -f1)
+awk -v last="$last" '
+    /^-?session[ \t]/ && !done { print "session  optional pam_selinux.so close"; done = 1 }
+    { print }
+    NR == last { print "session  optional pam_selinux.so open" }
+' "$etc" > "$tmp"
+cp -p "$etc" "$etc.before-selinux"
+# written into the existing file: its mode, owner and SELinux label stay
+cat "$tmp" > "$etc"
+echo "pam-selinux: added pam_selinux to $etc (old file: $etc.before-selinux)"

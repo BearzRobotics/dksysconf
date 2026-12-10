@@ -295,4 +295,4 @@ Source code: the dksysconf git repository (there is no public address yet).
 
 # VERSION
 
-This manual describes dksysconf 0.1.0-rc.5 (the `version` in *build.zig.zon*).
+This manual describes dksysconf 0.1.0-rc.6 (the `version` in *build.zig.zon*).

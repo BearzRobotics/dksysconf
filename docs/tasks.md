@@ -83,3 +83,7 @@ No package or apk change is made until a prototype works.
 2. How the rules reach apk's triggers: **decided**: the `dksysconf` package declares all the directories (see above). Open: keeping that list in step with `rules.d/` (spec section 11, item 6).
 3. Whether the installer calls `dksysconf run --all --root /target` once instead of every package running its trigger in the chroot.
 4. Ordering and failures: a failed task must not stop the others or the upgrade; it is logged by name and `dksysconf run <name>` retries it.
+
+## PAM files in /etc that hide the package's (2026-12-10)
+
+`rules.d/45-pam.toml` runs `libexec/pam-selinux`: a local `/etc/pam.d/greetd` made before greetd's PAM file gained `pam_selinux` gets the two lines added (the old file is kept). The package has to install the script to `/usr/libexec/dksysconf/` and declare `/usr/lib/pam.d` as a trigger directory.
