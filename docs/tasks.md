@@ -49,6 +49,7 @@ owner. Also here: file capabilities (`setcap`: `collabora-online`, `wireshark`),
 |---|---|
 | Keep the previous kernel; limit; `.old` link; old image names | `kernel-keep` (shell), called from the `linux` and `linux-lts` scripts |
 | Add boot entries for kernels the menu lacks | `dklilo config --add-missing` (asked of dklilo; called by `kernel-keep`) |
+| Names of those boot entries (`FenrirOS 7.0.1` or `linux`) | `dklilo config --label-style=plain\|versioned` (dklilo 0.0.7-rc.4; `plain` is its default). dksysconf's part is to ask the user and pass the choice; not done yet |
 | systemd-boot entries | `gen-systemd-boot`, called by the kernel scripts when it exists |
 | GRUB configuration, other systems (os-prober) | not done: the installer writes it once |
 | The initramfs of installed systems | not done: `docs/initramfs.md` (design); a task when it exists |

@@ -1,0 +1,75 @@
+# dksysconf handoff
+
+State at release candidate 0.1.0-rc.1 (2026-12-02). Read `ai/DKSYSCONF-SPEC.md` first; this file says where things stand and what to do next.
+
+## What it is
+
+A Zig 0.17.1 program for FenrirOS (musl, static) that runs setup tasks after package changes: rebuild caches and databases, repair owner/mode/capabilities, add users to groups. Rules are TOML (toml-zig 0.3.0). Every task is safe to run again. Modeled on Solus usysconf; no code from it.
+
+Repo: https://github.com/BearzRobotics/dksysconf. Release: `v0.1.0-rc.1` (prerelease, static x86_64 musl binary attached).
+
+## Standing constraints (from the user)
+
+- **No dkbuild changes from this project.** Reading dkbuild is fine.
+- **No package or apk changes until a prototype works.** The `dksysconf` package will declare every trigger directory itself and ship `rules.d/`; existing packages keep their trigger scripts (spec section 7). Package-shipped rules are for new packages only.
+- Follow `ai/AGENTS.md`: explain significant design before implementing, add tests, run `zig fmt`, never claim tests passed unless they ran, docs describe reality.
+- Commit footer: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `src/rule.zig` | Parser and validator. Kinds `task`, `path`, `member`. |
+| `src/loader.zig` | Reads packaged and `/etc` rule dirs under the root; ownership and mode checks; /etc overrides by name. |
+| `src/order.zig` | Kahn sort by `after`/`before`, name tie-break; cycle members refused. |
+| `src/glob.zig`, `src/fsinfo.zig` | Patterns for `when`; statx wrapper. |
+| `src/state.zig` | `/var/lib/dksysconf/<task>.toml`; "due" logic. |
+| `src/runner.zig` | fork, own process group, pidfd timeout, log capture, chroot. |
+| `src/engine.zig` | Commands: `list`, `status`, `show`, `run`, `check`, `triggers`; path and member execution; lock. |
+| `src/accounts.zig`, `src/rootfs.zig`, `src/ensure.zig` | Names from the root's passwd/group; openat2 in-root paths; owner/mode inspect and apply. |
+| `src/main.zig` | Arguments and dispatch. |
+| `src/engine_test.zig` | End-to-end tests on a scratch root. |
+| `rules.d/` | Shipped rules: 10-kernel, 20-glib, 30-desktop, 40-system, 50-programs, 60-ensure. |
+| `docs/manpage/` | `dksysconf.1.md`, `dksysconf.rule.5.md` (not rendered; no pandoc on the dev machine). |
+| `ai/` | Spec, requirements (DKS-nnn), engineering standards. |
+
+## Verified
+
+- `zig build test`: 76 tests pass, natively and with `-Dtarget=x86_64-linux-musl` (run before the version bump; only version strings changed after).
+- Static binary builds with `-Doptimize=ReleaseSafe -Dtarget=x86_64-linux-musl` and prints its version.
+
+## Not verified
+
+- Real `chroot` into a target root (tests use `--no-chroot`).
+- Live `setcap` and `usermod` (tests use dry runs or stand-ins).
+- Real chown to other uids (tests run as the normal user).
+- The shipped rules against the real tools on a FenrirOS image.
+- Man pages rendering.
+
+## Design points that are easy to get wrong
+
+- State time is the **finish** time of a run. A start time makes tasks that write into their own watched directory (glib-compile-schemas) due forever.
+- Mtimes are compared in nanoseconds; the kernel clock is coarse, so tests that need "changed after" wait about 50 ms.
+- `[[path]]` repairs only; it never creates. Names resolve at apply time from the **root's** `/etc/passwd` and `/etc/group`; numbers are taken as is. Order: owner/group, then mode, then caps. A failed group change stops before the mode.
+- `[[member]]` runs `usermod -a -G`; it never edits `/etc/group`.
+- `[[path]]` takes `when` only to be selected by `run --trigger`. The check always compares the path with the rule.
+- `dksysconf triggers` prints every `when` pattern of non-disabled tasks, sorted, once. The package's static apk trigger list must equal it (the recipe-side test belongs to the dkbuild session).
+- Rule files and their directories must be root-owned and not group/other writable; a rule problem refuses only that task and makes the exit status 2.
+- Exit codes: 0 ok, 1 task failed, 2 usage or rule error, 3 `check` found something due.
+- toml-zig has no per-key line numbers; the `[[task]]` header line is found by scanning the text.
+- The gtk4 recipe deletes `gtk4-update-icon-cache`; the icon rule uses gtk3's `gtk-update-icon-cache`.
+
+## Next work, in order
+
+1. **Prototype on a test machine** (as root): build the package outside the tree, run `dksysconf check`, `run --all --dry-run`, then `run --all`; confirm each shipped task against real tools. This is the gate for any package change.
+2. **Recipe-side trigger test** (dkbuild session): compare the recipe's trigger list with `dksysconf triggers`.
+3. **Run the shell `kernel-keep` on a real upgrade** (needs two kernel versions in the repo). Only then write the **built-in `kernel-keep`**. Its target is dkbuild's `tests/kernel-keep.sh`, now 57 checks (entries and initramfs included), covering `ADD_ENTRIES`, `ADD_INITRAMFS`, and calls to dkinitramfs and dklilo. The rules currently only run `prune`.
+4. `coolwsd-systemplate-setup` as a task of its own (collabora-online), not yet written.
+5. Render and proofread the man pages.
+6. `run NAME -- ARG...` is refused; decide whether it is needed.
+7. Phase 3: first-boot tasks (a dinit service running `dksysconf run --all` once). Spec section 9.
+
+## Known trade-offs
+
+- `[[path]]` rules with `when = ["/usr/bin"]` or `["/usr/libexec"]` make the package trigger on most transactions. apk triggers name directories, not files. The checks are cheap and change nothing when the path is right.
+- Package scripts that create directories (26 of them) are not replaced; tmpfiles.d covers new ones, and replacing the scripts can come later, one package at a time.
