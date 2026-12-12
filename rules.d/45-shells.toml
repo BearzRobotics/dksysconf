@@ -1,7 +1,0 @@
-# Login shells in /etc/shells.
-[[task]]
-name        = "shells"
-description = "List the installed login shells (zsh, tcsh, fish, nu, ...) in /etc/shells"
-run         = ["/usr/libexec/dksysconf/shells-register"]
-when        = ["/usr/bin"]
-needs       = ["/usr/libexec/dksysconf/shells-register"]
