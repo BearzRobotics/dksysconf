@@ -1,0 +1,19 @@
+# SELinux: put the policy's labels on files that are already installed.
+#
+# apk sets no labels, and a new policy changes the labels of files that no package change touches (r11 of selinux-policy-targeted: /usr/bin/startx stopped
+# being initrc_exec_t, and the user's X session ran in initrc_t until it was relabelled by hand). The package's post-upgrade script relabels a list of paths
+# it keeps by hand; this task relabels everything the policy names, after the store has been rebuilt (selinux-policy), so no list has to be kept.
+
+[[task]]
+name        = "selinux-relabel"
+description = "Relabel installed files whose SELinux type differs from the policy"
+# -R: the directories below; -i: not an error when a path is gone; -x: stay on one filesystem (not /proc, not a mounted data disk);
+# without -F only a wrong type is changed, never the user part of a label, and no customised type is reset.
+# /home, /tmp, /run, /boot (vfat has no labels) and /mnt are left out: user data, volatile, or not ours to label.
+run         = ["/usr/sbin/restorecon", "-R", "-i", "-x", "/usr", "/etc", "/opt", "/srv", "/var/lib", "/var/log", "/var/cache", "/var/spool", "/var/mail"]
+when        = ["/usr/share/selinux/targeted"]
+watch       = ["/etc/selinux/targeted/contexts/files/file_contexts"]
+needs       = ["/usr/sbin/restorecon", "/sys/fs/selinux/enforce"]
+after       = ["selinux-policy"]
+online      = true
+timeout     = 1800
