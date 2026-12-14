@@ -21,6 +21,7 @@ safe to run again, work on another root (`--root`, for image builds and the inst
 | VLC plugin cache | `vlc-cache-gen` | trigger of `vlc` | `/usr/lib/vlc/plugins` |
 | TeX databases and formats | `mktexlsr`, `updmap-sys`, `fmtutil-sys`, `texlinks` | post-install of `texlive-basic` and one more | the TeX trees |
 | SELinux policy | `semodule` | post-install of `selinux-policy-targeted` | the policy modules |
+| **SELinux relabel** | `restorecon -R -i -x` over `/usr /etc /opt /srv /var/lib /var/log /var/cache /var/spool /var/mail` | **new** (the user, 2026-12-13): nothing ran it; the policy package relabelled a hand-kept list of paths | `/usr/share/selinux/targeted` (the policy store changed); also due when `file_contexts` is newer than the last good run |
 | **Font cache** | `fc-cache -s` for the directories that changed | **new** (the user, 2026-12-02): nothing runs it today; `fontconfig` has no trigger | `/usr/share/fonts`, `/usr/share/fonts/*`: a font package installed, updated or removed |
 | **Icon theme caches** | `gtk-update-icon-cache -f -t -q <theme>` once for each theme directory that changed | **new** (the user, 2026-12-02): nothing runs it today | `/usr/share/icons/*`: an icon theme package installed, updated or removed |
 
@@ -88,3 +89,13 @@ No package or apk change is made until a prototype works.
 ## PAM files in /etc that hide the package's (2026-12-10)
 
 `rules.d/45-pam.toml` runs `libexec/pam-selinux`: a local `/etc/pam.d/greetd` made before greetd's PAM file gained `pam_selinux` gets the two lines added (the old file is kept). The package has to install the script to `/usr/libexec/dksysconf/` and declare `/usr/lib/pam.d` as a trigger directory.
+
+## SELinux labels on installed files (2026-12-13)
+
+apk sets no SELinux labels, and a new policy can change the label of a file that no package change touches: `selinux-policy-targeted` r11 stopped labelling `/usr/bin/startx` as `initrc_exec_t`, and a session started from it kept running in `initrc_t` until the file was relabelled by hand. `rules.d/55-selinux.toml` (task `selinux-relabel`) runs `restorecon -R -i -x` over `/usr`, `/etc`, `/opt`, `/srv`, `/var/lib`, `/var/log`, `/var/cache`, `/var/spool` and `/var/mail` after the task `selinux-policy` has rebuilt the policy store.
+
+- *Only a wrong type is changed.* There is no `-F`, so the user part of a label and a type the administrator customised with `semanage fcontext` or `chcon` are left alone.
+- *Left out:* `/home`, `/tmp`, `/run`, `/boot` (vfat has no labels) and `/mnt`: user data, volatile, or not this tool's to label. `-x` keeps it on one filesystem (not `/proc`, not a mounted data disk).
+- *Due when:* `/usr/share/selinux/targeted` changed (the trigger directory: the `dksysconf` package must declare it, as it does), or `/etc/selinux/targeted/contexts/files/file_contexts` is newer than the last good run.
+- *Skipped, not failed,* when `restorecon` is missing or SELinux is not enforcing or permissive (`/sys/fs/selinux/enforce` absent), and in an image build (`online = true`: it needs a running system).
+- *Time:* a first run over a large `/usr` takes minutes; the timeout is 1800 s. Run it by hand with `dksysconf run selinux-relabel`; `dksysconf status` shows the last result.
