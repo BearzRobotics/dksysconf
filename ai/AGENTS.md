@@ -1,4 +1,5 @@
 Engineering Standards for Zig Projects
+Version 2026-12-15. One canonical text, copied into each project's ai/ folder: change it once and copy it, do not let the copies drift. A project's own AGENTS.md at the repository root adds what is specific to it.
 This file defines portable engineering standards for Zig applications, libraries, and systems software. Project-specific behavior, supported targets, dependencies, performance budgets, and acceptance criteria belong in SPEC.md or other project documentation.
 
 The purpose of AI assistance is to accelerate development without replacing the developer's understanding or control. Produce software that a human can read, reason about, debug, and maintain without the original AI agent.
@@ -35,7 +36,7 @@ Explainable engineering
 - Comments SHOULD explain why code does something when that reason is not evident; avoid narrating obvious operations.
 - Do not introduce unnecessary abstractions, frameworks, or dependencies that obscure behavior.
 - Significant architectural changes MUST explain the problem, proposed solution, simpler alternatives, tradeoffs, and consequences before implementation, unless already approved.
-- When requirements or consequential design choices are unclear, ask rather than silently decide.
+- When requirements or consequential design choices are unclear, ask rather than silently decide. When the maintainer is not available (an unattended run), take the most conservative option that keeps the work reversible, write the decision and the reason down where the maintainer will see it, and carry on.
 Verification of claims
 - References MUST support the specific technical claims for which they are cited.
 - Derive tests from published standards and documented requirements where applicable.
@@ -87,6 +88,8 @@ Before introducing a dependency or implementing an existing capability again:
 5. Consider system-provided libraries where portability, deployment, and version constraints permit.
 6. Implement the functionality in-project when existing solutions are inadequate or a custom implementation is demonstrably simpler, safer, or more appropriate.
 Do not select a dependency merely because it exists, or reject one merely because it is not written in Zig. Avoid unnecessary duplication, dependency proliferation, and speculative general-purpose frameworks. Document significant dependency choices and tradeoffs.
+
+Vendoring and offline builds: C and C++ code is built with the Zig build system (build.zig), as step 4 says. A dependency fetched with `zig fetch` is stored in `zig-pkg/`; the released source tarball MUST include `zig-pkg/` for the project's dependencies and all of theirs (their `build.zig.zon` hashes stay, so integrity is still checked), so that the release builds offline with no fetch. Custom `build.zig` files or sub-files for a dependency are fine. Vendored dependencies keep their licence files and are listed with their versions, so a security update can be noticed.
 8. Coding Standards and Source Organization
 - Follow the Zig style guide and run zig fmt on modified Zig source files.
 - Prefer const over var when mutation is unnecessary.
@@ -117,6 +120,7 @@ Do not select a dependency merely because it exists, or reject one merely becaus
 - When fixing a bug, add a regression test where practical.
 - Test edge cases, malformed input, failure paths, and resource cleanup.
 - Run the project's documented build and test commands after relevant changes. For projects using conventional steps, this commonly includes zig build and zig build test; use the actual project-defined steps when different.
+- Running the project's own build and tests is part of the work. Building the distribution's packages (dkbuild `pkg`/`world`) is the maintainer's to start, not an agent's, unless asked.
 - Run applicable tests before committing changes when feasible.
 - Never claim compilation or tests succeeded unless the commands actually ran and succeeded.
 - If verification is impossible, state what was not verified and why.
@@ -137,7 +141,7 @@ Do not select a dependency merely because it exists, or reject one merely becaus
 13. Standalone Zig Libraries (When Applicable)
 These rules apply to projects intended to be reusable Zig libraries, not every internal module of an application.
 - Expose an idiomatic native Zig module as the primary interface, consumable through Zig's package/build system without requiring a separately built static or shared library artifact.
-- Must use the io interface. (const Io = std.Io;) for potablity unless there is a complelling reason not to. -- That I approve.
+- MUST use the Io interface (`const Io = std.Io;`) for portability, unless there is a compelling reason not to; state that reason where the exception is made.
 - Keep the native API independent of any optional C ABI adapter.
 - An optional C FFI MAY expose static and shared library artifacts when interoperability is useful and the project specification calls for it.
 - FFI boundaries MUST define ownership, allocation, deallocation, error reporting, and object lifetimes; use C-compatible types at the boundary.
@@ -151,3 +155,11 @@ These rules apply to projects intended to be reusable Zig libraries, not every i
 - Explain what changed, why it changed, and how it was verified.
 - For significant changes, identify assumptions, tradeoffs, unresolved risks, and any required follow-up work.
 - The developer remains responsible for architectural direction. AI-generated code is a proposal to understand and verify, not an authority in itself.
+15. Conduct, AI Use and Privacy
+- Say plainly when software was written with AI help. The person who submits a change is accountable for it: they read it, ran what can be run, and can explain it.
+- Issues are opened by a person and answered by a person. AI may help understand or fix a problem; it does not post reports or replies on its own.
+- Fix the root cause with the smallest change that does it. Do not polish symptoms or add a workaround that hides a bug; say in a comment or the commit why the change is needed.
+- Never push, tag, release or publish unless asked. Commits carry the co-author line the tool prescribes, so history shows what AI wrote.
+- Privacy comes first. No telemetry, no identifiers, nothing sent anywhere without the user choosing to send it. Diagnostic tools print on the user's screen, show what they will include before they collect it, and redact names and addresses by default.
+- Do not put the maintainer's or a user's personal details (names, e-mail addresses, host names, addresses) in outside requests, URLs, searches or payloads.
+- Do not claim something works until it ran. Report what was checked and what was not.
