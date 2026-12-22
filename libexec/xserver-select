@@ -1,0 +1,151 @@
+#!/usr/bin/dksh
+# xserver-select: which X server this system runs, XLibre (the default) or X.org.
+#
+#   xserver-select status             the choice, and which server is installed
+#   xserver-select apply [--dry-run]  make the installed server the chosen one
+#   xserver-select use xlibre|xorg    write the choice, then apply it
+#
+# The choice is one word in /etc/dksysconf/xserver. No file, or no X server installed, means "leave things alone": a
+# system without that file keeps XLibre and nothing here ever changes it. Nothing runs from a package trigger; the rule
+# (rules.d/65-xserver.toml) has no `when`, so only `dksysconf run xserver-choice`, `run --all` or this program does.
+#
+# The two servers (and their libinput drivers) provide the same virtual names, `xserver` and `xserver-input-libinput`,
+# and conflict, so the desktop packages (which name the virtual ones) stay installed. The swap is ONE apk transaction:
+# the new packages by name, the old ones as `!NAME` (a conflict replaces the world entry of that name, so the old
+# server is removed and cannot come back by itself). The video drivers of XLibre (xlibre-xf86-video-*) only work with
+# XLibre: they are removed with it, their names are kept in /var/lib/dksysconf/xserver-drivers, and they are installed
+# again when XLibre is chosen again. X.org needs none of them: its modesetting driver is built in.
+# Exit status: 0 done or nothing to do, 1 apk failed or the system is in a state this does not handle, 2 wrong usage.
+
+# the two paths can be changed by the environment, for the tests (tests/libexec.dksh)
+const choiceFile = env.XSERVER_SELECT_CHOICE orelse "/etc/dksysconf/xserver"
+const driversFile = env.XSERVER_SELECT_DRIVERS orelse "/var/lib/dksysconf/xserver-drivers"
+const names = ["xlibre", "xorg"]
+const servers = {
+	"xlibre": {"server": "xlibre-xserver", "input": "xlibre-xf86-input-libinput", "drivers": "xlibre-xf86-video-"},
+	"xorg": {"server": "xserver-xorg", "input": "xserver-xorg-input-libinput", "drivers": null},
+}
+
+fn die(message, code) {
+	printErr("xserver-select: ${message}\n")
+	exit(code)
+}
+
+fn isInstalled(pkg) {
+	return status(apk info -e $pkg) == 0
+}
+
+# the choice; XLibre when nothing was chosen
+fn chosen() {
+	if (!isFile(choiceFile)) { return "xlibre" }
+	const word = text.trim(file.read(choiceFile))
+	if (!list.contains(names, word)) {
+		die("${choiceFile} says '${word}'; it must be xlibre or xorg", 1)
+	}
+	return word
+}
+
+# the servers that are installed (normally none or one)
+fn installedServers() {
+	var found = []
+	for (n in names) {
+		if (isInstalled(servers[n]["server"])) { list.push(found, n) }
+	}
+	return found
+}
+
+# installed packages whose names start with the prefix
+fn installedWithPrefix(prefix) {
+	const r = capture(apk info)
+	if (r.status != 0) { die("apk info failed: ${text.trim(r.err)}", 1) }
+	var found = []
+	for (line in text.lines(r.out)) {
+		if (text.startsWith(line, prefix)) { list.push(found, line) }
+	}
+	return found
+}
+
+fn savedDrivers() {
+	if (!isFile(driversFile)) { return [] }
+	var found = []
+	for (line in text.lines(file.read(driversFile))) {
+		if (line != "") { list.push(found, line) }
+	}
+	return found
+}
+
+fn apply(dry) {
+	const want = chosen()
+	const have = installedServers()
+	if (len(have) == 0) {
+		print("xserver-select: no X server is installed, nothing to do\n")
+		return
+	}
+	if (len(have) > 1) {
+		die("both X servers are installed (${have}); remove one with apk first", 1)
+	}
+	const cur = have[0]
+	if (cur == want) {
+		print("xserver-select: ${want} is installed, as chosen\n")
+		return
+	}
+	var add = [servers[want]["server"], servers[want]["input"]]
+	var drop = ["!${servers[cur]["server"]}", "!${servers[cur]["input"]}"]
+	var leaving = []
+	if (servers[cur]["drivers"] != null) {
+		leaving = installedWithPrefix(servers[cur]["drivers"])
+		for (d in leaving) { list.push(drop, "!${d}") }
+	}
+	if (servers[want]["drivers"] != null) {
+		for (d in savedDrivers()) { list.push(add, d) }
+	}
+	const argv = ["add"] + add + drop
+	print("xserver-select: ${cur} -> ${want}: apk ${text.join(argv, " ")}\n")
+	if (dry) { return }
+	const r = capture(apk @argv)
+	if (r.status != 0) {
+		die("apk failed (status ${r.status}), nothing was recorded: ${text.trim(r.err)}", 1)
+	}
+	file.mkdir(path.dir(driversFile))
+	if (len(leaving) > 0) {
+		file.write(driversFile, "${text.join(leaving, "\n")}\n")
+	} else if (servers[want]["drivers"] != null && isFile(driversFile)) {
+		file.remove(driversFile)
+	}
+	print("xserver-select: now ${want}; restart the display manager or log out to use it\n")
+}
+
+fn showStatus() {
+	const have = installedServers()
+	print("choice:    ${chosen()}${isFile(choiceFile) ? "" : " (default; no ${choiceFile})"}\n")
+	print("installed: ${len(have) == 0 ? "no X server" : text.join(have, ", ")}\n")
+}
+
+fn use(name) {
+	if (!list.contains(names, name)) {
+		printErr("xserver-select: '${name}' is not xlibre or xorg\n")
+		exit(2)
+	}
+	file.mkdir(path.dir(choiceFile))
+	file.write(choiceFile, "${name}\n")
+	apply(false)
+}
+
+fn usage() {
+	printErr("usage: xserver-select status | apply [--dry-run] | use xlibre|xorg\n")
+	exit(2)
+}
+
+if (len(args) == 0) { usage() }
+const verb = args[0]
+if (verb == "status" && len(args) == 1) {
+	showStatus()
+} else if (verb == "apply" && len(args) == 1) {
+	apply(false)
+} else if (verb == "apply" && len(args) == 2 && args[1] == "--dry-run") {
+	apply(true)
+} else if (verb == "use" && len(args) == 2) {
+	use(args[1])
+} else {
+	usage()
+}

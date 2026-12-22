@@ -1,0 +1,20 @@
+#!/bin/sh
+# An apk for tests/libexec.dksh: the installed packages are the lines of $STUB_DIR/installed, every call is logged to $STUB_DIR/calls.
+# `apk info`, `apk info -e NAME`, and `apk add NAME... !NAME...` (a !NAME removes it) are all it does.
+echo "apk $*" >> "$STUB_DIR/calls"
+case $1 in
+    info)
+        if [ "$2" = "-e" ]; then grep -qx "$3" "$STUB_DIR/installed"; else cat "$STUB_DIR/installed"; fi ;;
+    add)
+        shift
+        for a in "$@"; do
+            case $a in
+                '!'*)
+                    gone=${a#!}
+                    grep -vx "$gone" "$STUB_DIR/installed" > "$STUB_DIR/installed.new"
+                    mv "$STUB_DIR/installed.new" "$STUB_DIR/installed" ;;
+                *) grep -qx "$a" "$STUB_DIR/installed" || echo "$a" >> "$STUB_DIR/installed" ;;
+            esac
+        done ;;
+    *) exit 1 ;;
+esac

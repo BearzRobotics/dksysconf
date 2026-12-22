@@ -1,0 +1,13 @@
+# Which X server the system runs: XLibre (the default) or X.org.
+#
+# The choice is one word in /etc/dksysconf/xserver (`xserver-select use xorg`, or edit the file). With no file the system keeps XLibre and this task changes nothing. It
+# has no `when` and no `watch`, so no package trigger ever runs it: `dksysconf run xserver-choice`, `run --all` and `xserver-select` itself do. The swap is one apk
+# transaction (see the header of libexec/xserver-select), so it needs a running system and the repositories.
+
+[[task]]
+name        = "xserver-choice"
+description = "Make the installed X server the one chosen in /etc/dksysconf/xserver (XLibre when nothing was chosen)"
+run         = ["/usr/libexec/dksysconf/xserver-select", "apply"]
+needs       = ["/usr/libexec/dksysconf/xserver-select", "/usr/bin/apk"]
+online      = true
+timeout     = 1800

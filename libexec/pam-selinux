@@ -1,32 +1,52 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # A file in /etc/pam.d replaces the package's /usr/lib/pam.d file, so a copy made before the package gained pam_selinux
 # (dkbuild's images write one for greetd) keeps the whole desktop session in the greeter's SELinux domain, and an
 # enforcing boot fails. Add the two lines to such a copy: `close` before its first session line, `open` after its last.
 # Everything else in it stays. The old file is kept as NAME.before-selinux.
 # usage: pam-selinux [ETC_FILE VENDOR_FILE]   (for tests; default: greetd's)
-set -eu
-etc=${1:-/etc/pam.d/greetd}
-vendor=${2:-/usr/lib/pam.d/greetd}
+# Exit status: 0 done or nothing to do, 1 the file has no session lines.
+
+const etc = len(args) > 0 ? args[0] : "/etc/pam.d/greetd"
+const vendor = len(args) > 1 ? args[1] : "/usr/lib/pam.d/greetd"
+
+# a session line: `session` or `-session` (the module may be missing) and then a space or a tab
+fn isSession(line) {
+	const l = text.startsWith(line, "-") ? text.slice(line, 1) : line
+	return text.startsWith(l, "session") && len(l) > 7 && (text.slice(l, 7, 1) == " " || text.slice(l, 7, 1) == "\t")
+}
 
 # nothing to do without an override, or if the package does not use pam_selinux, or the override already names it
 # (also in a comment: someone who took it out on purpose can leave a note saying so)
-[ -f "$etc" ] && [ -f "$vendor" ] || exit 0
-grep -q '^session.*pam_selinux\.so' "$vendor" || exit 0
-if grep -q 'pam_selinux' "$etc"; then exit 0; fi
-if ! grep -q '^-\{0,1\}session[[:space:]]' "$etc"; then
-    echo "pam-selinux: $etc has no session lines, left as it is" >&2
-    exit 1
-fi
+if (!isFile(etc) || !isFile(vendor)) { exit(0) }
+var vendorUses = false
+for (line in text.lines(file.read(vendor))) {
+	if (text.startsWith(line, "session") && text.contains(line, "pam_selinux.so")) { vendorUses = true }
+}
+if (!vendorUses) { exit(0) }
+const content = file.read(etc)
+if (text.contains(content, "pam_selinux")) { exit(0) }
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-last=$(grep -n '^-\{0,1\}session[[:space:]]' "$etc" | tail -n 1 | cut -d: -f1)
-awk -v last="$last" '
-    /^-?session[ \t]/ && !done { print "session  optional pam_selinux.so close"; done = 1 }
-    { print }
-    NR == last { print "session  optional pam_selinux.so open" }
-' "$etc" > "$tmp"
-cp -p "$etc" "$etc.before-selinux"
+const lines = text.lines(content)
+var first = -1
+var last = -1
+for (i in 0..len(lines)) {
+	if (isSession(lines[i])) {
+		if (first < 0) { first = i }
+		last = i
+	}
+}
+if (first < 0) {
+	printErr("pam-selinux: ${etc} has no session lines, left as it is\n")
+	exit(1)
+}
+
+var out = []
+for (i in 0..len(lines)) {
+	if (i == first) { list.push(out, "session  optional pam_selinux.so close") }
+	list.push(out, lines[i])
+	if (i == last) { list.push(out, "session  optional pam_selinux.so open") }
+}
+cp -p $etc "${etc}.before-selinux"
 # written into the existing file: its mode, owner and SELinux label stay
-cat "$tmp" > "$etc"
-echo "pam-selinux: added pam_selinux to $etc (old file: $etc.before-selinux)"
+file.write(etc, "${text.join(out, "\n")}\n")
+print("pam-selinux: added pam_selinux to ${etc} (old file: ${etc}.before-selinux)\n")

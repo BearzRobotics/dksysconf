@@ -99,3 +99,17 @@ apk sets no SELinux labels, and a new policy can change the label of a file that
 - *Due when:* `/usr/share/selinux/targeted` changed (the trigger directory: the `dksysconf` package must declare it, as it does), or `/etc/selinux/targeted/contexts/files/file_contexts` is newer than the last good run.
 - *Skipped, not failed,* when `restorecon` is missing or SELinux is not enforcing or permissive (`/sys/fs/selinux/enforce` absent), and in an image build (`online = true`: it needs a running system).
 - *Time:* a first run over a large `/usr` takes minutes; the timeout is 1800 s. Run it by hand with `dksysconf run selinux-relabel`; `dksysconf status` shows the last result.
+
+## Which X server (2026-12-22)
+
+The system runs XLibre (the default) or X.org. `rules.d/65-xserver.toml` has the task `xserver-choice`, which runs `libexec/xserver-select apply`: it makes the installed server the one named in `/etc/dksysconf/xserver` (one word, `xlibre` or `xorg`; no file means XLibre). `xserver-select status` shows both, and `xserver-select use xorg` writes the choice and applies it.
+
+- *Never silent.* The task has no `when` and no `watch`, so no package trigger runs it. Only `dksysconf run xserver-choice`, `run --all` and `xserver-select` do, and with no choice file and XLibre installed they change nothing.
+- *One apk transaction.* The two servers and their libinput drivers provide the virtual names `xserver` and `xserver-input-libinput` and conflict, so the desktop packages (which name the virtual ones) stay. The swap is `apk add NEW... !OLD...`: a conflict takes the place of the world entry of that name, so the old server is removed in the same transaction and does not come back by itself.
+- *XLibre's video drivers* (`xlibre-xf86-video-*`) only work with XLibre. They go with it, their names are kept in `/var/lib/dksysconf/xserver-drivers`, and they are installed again when XLibre is chosen again. X.org needs none: modesetting is built in.
+- *Skipped,* not failed, when the program or `/usr/bin/apk` is missing, and in an image build (`online = true`).
+- *Not done:* it does not restart the display manager; it says so. Nothing asks the user yet; that is the install-time question of the login-manager design, still open.
+
+## The helper programs are dksh scripts (2026-12-22)
+
+`libexec/pam-selinux` and `libexec/xserver-select` are dksh scripts (`#!/usr/bin/dksh`; dksh 0.16.0-alpha.6 or newer, which the base image has), not POSIX sh. `pam-selinux` was ported from the shell script of rc.8 and gives the same result on every case it was tested with (the new file, its mode, the backup, the exit status and the message). `tests/libexec.dksh` runs both against scratch files and a stub apk (`tests/fixtures/apk-stub`): `dksh tests/libexec.dksh`.

@@ -1,0 +1,97 @@
+#!/usr/bin/dksh
+# The helper programs in libexec/ (dksh scripts), run for real against files in a scratch directory and a stub apk. Usage: tests/libexec.dksh
+# Changes nothing outside its scratch directory. Needs dksh and /bin/sh (for the stub only).
+
+cd "${sys.scriptDir()}/.."
+const root = path.abs(".")
+const scratch = "${env.TMPDIR orelse "/tmp"}/dksysconf-libexec-test.${sys.pid()}"
+file.mkdir("${scratch}/bin")
+var failed = 0
+var count = 0
+
+fn check(label, ok) {
+	count += 1
+	if (!ok) {
+		printErr("FAIL: ${label}\n")
+		failed += 1
+	}
+}
+
+# ---- pam-selinux: the cases of the shell script it replaced -------------------------------------------------------------------
+const pam = "${root}/libexec/pam-selinux"
+file.write("${scratch}/vendor_yes", "session  optional pam_selinux.so close\nsession required pam_loginuid.so\n")
+file.write("${scratch}/vendor_no", "session required pam_loginuid.so\n")
+
+fn pamCase(label, content, vendor, wantStatus, wantContent) {
+	const f = "${scratch}/etc_${label}"
+	file.write(f, content)
+	chmod 640 $f
+	const r = capture($pam $f "${scratch}/${vendor}")
+	check("pam-selinux ${label}: status ${r.status}, wanted ${wantStatus}", r.status == wantStatus)
+	check("pam-selinux ${label}: content", file.read(f) == wantContent)
+	check("pam-selinux ${label}: mode kept", text.trim(capture(stat -c %a $f).out) == "640")
+	check("pam-selinux ${label}: backup ${wantContent != content ? "made" : "not made"}", exists("${f}.before-selinux") == (wantContent != content))
+}
+const open = "session  optional pam_selinux.so open\n"
+const close = "session  optional pam_selinux.so close\n"
+pamCase("adds", "auth a\nsession x\n-session y\nsession\tz\nlast\n", "vendor_yes", 0, "auth a\n${close}session x\n-session y\nsession\tz\n${open}last\n")
+pamCase("no_newline", "session x", "vendor_yes", 0, "${close}session x\n${open}")
+pamCase("vendor_without", "session x\n", "vendor_no", 0, "session x\n")
+pamCase("already_named", "# pam_selinux left out on purpose\nsession x\n", "vendor_yes", 0, "# pam_selinux left out on purpose\nsession x\n")
+pamCase("no_session_lines", "auth a\n", "vendor_yes", 1, "auth a\n")
+pamCase("not_session_lines", "  session indented\nsessionx other\n", "vendor_yes", 1, "  session indented\nsessionx other\n")
+check("pam-selinux: no override is not an error", capture($pam "${scratch}/none" "${scratch}/vendor_yes").status == 0)
+
+# ---- xserver-select, with an apk that keeps its "installed" list in a file --------------------------------------------------------
+cp "${root}/tests/fixtures/apk-stub" "${scratch}/bin/apk"
+const sel = "${root}/libexec/xserver-select"
+const choice = "${scratch}/choice"
+const drivers = "${scratch}/drivers"
+const environment = {"STUB_DIR": scratch, "PATH": "${scratch}/bin:${env.PATH}", "XSERVER_SELECT_CHOICE": choice, "XSERVER_SELECT_DRIVERS": drivers}
+
+fn selected(argv) {
+	var r = null
+	testing.env(environment, fn() { r = capture($sel @argv) })
+	return r
+}
+fn installed() { return text.lines(file.read("${scratch}/installed")) }
+fn addCalls() {
+	var n = 0
+	for (c in calls()) { if (text.startsWith(c, "apk add")) { n += 1 } }
+	return n
+}
+fn calls() { return exists("${scratch}/calls") ? text.lines(file.read("${scratch}/calls")) : [] }
+
+file.write("${scratch}/installed", "musl\nxlibre-xserver\nxlibre-xf86-input-libinput\nxlibre-xf86-video-intel\nxlibre-xf86-video-nouveau\ndesktop-dkde-core\n")
+var r = selected(["status"])
+check("status without a choice names xlibre as the default", text.contains(r.out, "xlibre (default"))
+r = selected(["apply"])
+check("no choice file: apply changes nothing", r.status == 0 && addCalls() == 0)
+file.write(choice, "xorg\n")
+r = selected(["apply", "--dry-run"])
+check("--dry-run prints the transaction and changes nothing", r.status == 0 && text.contains(r.out, "apk add xserver-xorg xserver-xorg-input-libinput !xlibre-xserver") && list.contains(installed(), "xlibre-xserver"))
+r = selected(["apply"])
+check("xorg chosen: apply succeeds", r.status == 0)
+check("the X.org server and input driver are installed", list.contains(installed(), "xserver-xorg") && list.contains(installed(), "xserver-xorg-input-libinput"))
+check("XLibre and its drivers are gone, the desktop stays", !list.contains(installed(), "xlibre-xserver") && !list.contains(installed(), "xlibre-xf86-video-intel") && list.contains(installed(), "desktop-dkde-core"))
+check("the XLibre video drivers were remembered", file.read(drivers) == "xlibre-xf86-video-intel\nxlibre-xf86-video-nouveau\n")
+r = selected(["apply"])
+check("apply again: nothing to do", r.status == 0 && text.contains(r.out, "as chosen"))
+r = selected(["use", "xlibre"])
+check("use xlibre succeeds", r.status == 0 && file.read(choice) == "xlibre\n")
+check("XLibre and its drivers are back, X.org is gone", list.contains(installed(), "xlibre-xserver") && list.contains(installed(), "xlibre-xf86-video-nouveau") && !list.contains(installed(), "xserver-xorg"))
+check("the remembered list is used up", !exists(drivers))
+check("use with a wrong name is a usage error (2)", selected(["use", "gnome"]).status == 2)
+file.write(choice, "bogus\n")
+check("a choice file with another word fails (1)", selected(["apply"]).status == 1)
+check("no arguments is a usage error (2)", selected([]).status == 2)
+file.write("${scratch}/installed", "musl\n")
+file.write(choice, "xorg\n")
+check("no X server installed: nothing to do", selected(["apply"]).status == 0 && installed() == ["musl"])
+
+rm -rf $scratch
+if (failed > 0) {
+	printErr("libexec: ${failed} of ${count} checks failed\n")
+	exit(1)
+}
+print("libexec: ok (${count} checks)\n")
