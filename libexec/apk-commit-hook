@@ -1,0 +1,6 @@
+#!/bin/sh
+# Installed as /etc/apk/commit_hooks.d/dksysconf-snapshot (the package does that; not yet). apk runs it with "pre-commit" before a transaction
+# writes anything and "post-commit" after it, and aborts the transaction if the pre-commit run fails (apk(8)). `snapshot hook` exits non-zero
+# only when /etc/dksysconf/snapshots.toml says on_failure = "stop" and the snapshot could not be taken.
+[ -x /usr/bin/dksysconf ] || exit 0
+exec /usr/bin/dksysconf snapshot hook "${1:-}"

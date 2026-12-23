@@ -18,8 +18,10 @@ pub const engine = @import("engine.zig");
 pub const utils = @import("utils.zig");
 pub const configs = @import("configs.zig");
 pub const restarts = @import("restarts.zig");
+pub const snapshot = @import("snapshot.zig");
 test {
     _ = @import("engine_test.zig");
+    _ = snapshot;
 }
 
 const usage =
@@ -42,6 +44,11 @@ const usage =
     \\  configs list            the files that have one waiting
     \\  configs notice          say how many are waiting, if any (what the apk trigger runs)
     \\  restarts [notice]       what still runs files an upgrade replaced (reports only)
+    \\  snapshot create [WHY]   save the package list and /etc (what an apk hook does before each upgrade)
+    \\  snapshot list           the snapshots
+    \\  snapshot restore [ID] [--yes]  go back to one (the newest if no ID): shows the plan, changes nothing without --yes
+    \\  snapshot delete ID, prune   remove one, or all but the newest `keep`
+    \\  snapshot hook STAGE     for /etc/apk/commit_hooks.d: pre-commit takes one, post-commit prunes
     \\  help, version
     \\
     \\options:
@@ -56,7 +63,7 @@ const usage =
     \\
 ;
 
-const Command = enum { list, status, show, run, check, triggers, utils, configs, restarts, help, version };
+const Command = enum { list, status, show, run, check, triggers, utils, configs, restarts, snapshot, help, version };
 
 const Parsed = struct {
     opts: engine.Options = .{},
@@ -69,6 +76,8 @@ const Parsed = struct {
     utils_action: utils.Action = .status,
     configs_action: configs.Action = .review,
     restarts_action: restarts.Action = .list,
+    snapshot_action: snapshot.Action = .list,
+    yes: bool = false,
 };
 
 const ParseError = error{ Usage, OutOfMemory };
@@ -112,6 +121,8 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             p.all = true;
         } else if (std.mem.eql(u8, a, "--trigger")) {
             p.trigger = true;
+        } else if (std.mem.eql(u8, a, "--yes")) {
+            p.yes = true;
         } else if (std.mem.eql(u8, a, "--shell")) {
             p.shell = true;
         } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
@@ -185,6 +196,14 @@ fn parseArgs(arena: std.mem.Allocator, args: []const []const u8, err: *std.Io.Wr
             }
             break :blk null;
         },
+        .snapshot => blk: {
+            const wrong = "takes create [WHY], list, restore [ID] [--yes], delete ID, prune, or hook STAGE";
+            if (p.all or p.trigger or p.names.len == 0 or p.names.len > 2) break :blk wrong;
+            p.snapshot_action = std.meta.stringToEnum(snapshot.Action, p.names[0]) orelse break :blk wrong;
+            if (p.names.len == 2 and (p.snapshot_action == .list or p.snapshot_action == .prune)) break :blk wrong;
+            if (p.names.len == 1 and (p.snapshot_action == .delete or p.snapshot_action == .hook)) break :blk wrong;
+            break :blk null;
+        },
         .help, .version => null,
     };
     if (bad) |why| {
@@ -241,6 +260,15 @@ pub fn main(init: std.process.Init) !u8 {
         },
         // about the running system only: --root has nothing to say here
         .restarts => return if (std.mem.eql(u8, p.opts.root, "/")) restarts.run(arena, io, .{}, p.restarts_action, out) else engine.exit_ok,
+        .snapshot => {
+            const secs: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_s));
+            return snapshot.run(arena, io, .{
+                .root = p.opts.root,
+                .dry_run = p.opts.dry_run,
+                .yes = p.yes,
+                .now = secs,
+            }, p.snapshot_action, if (p.names.len == 2) p.names[1] else null, out, err);
+        },
         else => {},
     }
 
@@ -256,7 +284,7 @@ pub fn main(init: std.process.Init) !u8 {
         .check => eng.check(),
         .triggers => eng.triggers(),
         .run => eng.run(if (p.all) .all else if (p.trigger) .{ .trigger = p.names } else .{ .names = p.names }),
-        .utils, .configs, .restarts, .help, .version => unreachable,
+        .utils, .configs, .restarts, .snapshot, .help, .version => unreachable,
     };
 }
 
@@ -301,5 +329,8 @@ test "argument parsing" {
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "configs", "merge" }, &w));
     try std.testing.expectEqual(restarts.Action.notice, (try parseArgs(a.allocator(), &.{ "restarts", "notice" }, &w)).restarts_action);
     try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "restarts", "now" }, &w));
+    try std.testing.expectEqual(snapshot.Action.restore, (try parseArgs(a.allocator(), &.{ "snapshot", "restore", "20261223-130800", "--yes" }, &w)).snapshot_action);
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{ "snapshot", "delete" }, &w));
+    try std.testing.expectError(error.Usage, parseArgs(a.allocator(), &.{"snapshot"}, &w));
     try std.testing.expectEqual(Command.version, (try parseArgs(a.allocator(), &.{"--version"}, &w)).command);
 }

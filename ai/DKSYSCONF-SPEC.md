@@ -225,7 +225,7 @@ Package scripts and updates never prompt; `configs notice` says how many wait. L
 `dksysconf restarts` reads /proc for programs and libraries under /usr that were replaced, names the dinit service whose `command` the process is, and says when a newer distribution kernel is installed. It restarts
 nothing. The apk trigger ends with `configs notice` and `restarts notice`. The `initramfs` task (`kernel-keep initramfs`) remakes the initramfs of the packaged kernels when a hook, the policy or the splash theme changes.
 \n
-## 15. `snapshot`: going back after a bad upgrade (design agreed 2026-12-08, not written)
+## 15. `snapshot`: going back after a bad upgrade (design agreed 2026-12-08; the packages backend written 2026-12-23, not installed or run on a real system)
 
 - `dksysconf snapshot create|list|restore ID|delete ID`; an apk `commit_hooks.d` script takes one before each transaction (and `post-commit` prunes).
 - btrfs and ZFS first; rsync later. For ext4 and XFS, LVM thin snapshots when that layout is offered (XFS on a plain partition could use reflink copies).
@@ -235,3 +235,17 @@ nothing. The apk trigger ends with `configs notice` and `restarts notice`. The `
 - Names never change: restore renames the current root aside ("before restore") and gives a writable copy of the snapshot its name, in the initramfs at the next boot; a "previous system" boot entry asks for it when the system does not start.
 - `/home`, logs and the cache are not rolled back; the rest of `/var` is, and the tool says so. The apk database is part of the system.
 - To fix first: the ZFS mount service must run before anything that writes to `/var/log`.
+
+### 15.1 The packages backend (2026-12-23, written; the first one, for any file system)
+
+For a root that is not btrfs or ZFS (ext4, XFS without LVM), and as the one that works everywhere. `src/snapshot.zig`; `libexec/apk-commit-hook` is the script apk runs.
+
+- A snapshot is `/var/lib/dksysconf/snapshots/YYYYMMDD-HHMMSS/` (UTC; the next free second if taken) with `installed` (a copy of apk's database), `world`, `etc.tar` and `meta`. No snapshot is taken when the package database equals the newest snapshot's.
+- apk gives a commit hook only its stage name (apk(8): `pre-commit`, `post-commit`), not the list of packages that will change; so the snapshot holds the whole package list, a few MB, and no package files.
+- `restore [ID]` (the newest by default) compares the saved list with the installed one and prints the plan: `apk add NAME=VERSION` for each package that is missing or at another version, `apk del` for those that were not there. Without `--yes` nothing changes.
+  With `--yes` it runs apk, writes the saved `world` back (an exact `NAME=VERSION` add pins the version in the world file otherwise) and unpacks `/etc` without the account files (passwd, shadow, group, gshadow).
+- **The limit:** an old version can be installed only if apk can find its file: in the cache (`/etc/apk/cache`) or in a repository. The unstable repository removes superseded versions, so this backend is only as good as the cache or the dated stable snapshot behind the system. If apk cannot install the list, nothing further is changed (the packages step runs first), and the error says so.
+- It does not touch `/var`, `/home` or `/boot` except through the packages (a kernel package brings its own `/boot` files). It is not atomic: it is a way back, not a way to make an upgrade all-or-nothing.
+- Settings (`/etc/dksysconf/snapshots.toml`): `enabled = "auto"|"yes"|"no"`, `keep = 5`, `on_failure = "warn"|"stop"`. For now `auto` and `yes` both mean this backend; the btrfs and ZFS ones will be chosen by `auto` when they exist.
+- Tested: the package list parser, the plan, the settings, and create, list, prune and the printed plan in a scratch root (`zig build test`). **Not tested: `restore --yes` against a real apk root, the hook inside apk, the cache keeping old versions.**
+- The package (dksysconf) still has to install the hook and enable apk's cache; no package change was made.
