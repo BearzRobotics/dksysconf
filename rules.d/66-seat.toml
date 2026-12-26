@@ -1,0 +1,14 @@
+# Which service gives the graphical session its seat: seatd or elogind. Only one may run; both take the display and input
+# devices and fight over them. greetd's service starts after either and starts neither, so the one started at boot is used.
+#
+# The choice is one word in /etc/dksysconf/seat (`seat-select use elogind`, or edit the file). With no file this task changes
+# nothing. It has no `when` and no `watch`, so no package trigger ever runs it: `dksysconf run seat-choice`, `run --all` and
+# `seat-select` itself do. It changes what starts at boot and greetd's PAM file (pam_elogind with elogind), never the running
+# services: stopping the seat would end the graphical session, so the switch takes effect at the next boot.
+
+[[task]]
+name        = "seat-choice"
+description = "Start only the seat service chosen in /etc/dksysconf/seat at boot (seatd or elogind), with greetd's PAM file to match"
+run         = ["/usr/libexec/dksysconf/seat-select", "apply"]
+needs       = ["/usr/libexec/dksysconf/seat-select"]
+online      = true

@@ -1,0 +1,167 @@
+#!/usr/bin/dksh
+# seat-select: which service gives the graphical session its seat, seatd or elogind.
+#
+#   seat-select status             the choice, and which of the two start at boot
+#   seat-select apply [--dry-run]  make the boot services and greetd's PAM file follow the choice
+#   seat-select use seatd|elogind  write the choice, then apply it
+#
+# The choice is one word in /etc/dksysconf/seat. No file means "leave things alone": nothing here changes a system that
+# never chose. Nothing runs from a package trigger; the rule (rules.d/66-seat.toml) has no `when`, so only
+# `dksysconf run seat-choice`, `run --all` or this program does.
+#
+# Only one of the two may run: both take the seat (the display and input devices), and they fight over it. greetd's service
+# starts after either and starts neither, so the one enabled at boot is the one used. apply changes what starts at boot
+# (the links in /etc/dinit.d/boot.d, made the way `dkbuild image` makes them) and does not stop the running one: that
+# would end the graphical session. The change takes effect at the next boot.
+#   elogind: also registers the login session (XDG_RUNTIME_DIR; the desktop's Shut Down and Restart need no password),
+#            through pam_elogind in greetd's PAM file, which apply adds to /etc/pam.d/greetd.
+#   seatd:   only the seat. apply takes the pam_elogind line out of /etc/pam.d/greetd again.
+# Exit status: 0 done or nothing to do, 1 the chosen service is not installed or a file could not be changed, 2 wrong usage.
+
+# the paths can be changed by the environment, for the tests (tests/libexec.dksh)
+const choiceFile = env.SEAT_SELECT_CHOICE orelse "/etc/dksysconf/seat"
+const etc = env.SEAT_SELECT_ETC orelse "/etc"
+const lib = env.SEAT_SELECT_LIB orelse "/usr/lib"
+const names = ["seatd", "elogind"]
+const pamLine = "session  optional pam_elogind.so"
+
+fn die(message, code) {
+	printErr("seat-select: ${message}\n")
+	exit(code)
+}
+
+# the choice; null when nothing was chosen
+fn chosen() {
+	if (!isFile(choiceFile)) { return null }
+	const word = text.trim(file.read(choiceFile))
+	if (!list.contains(names, word)) {
+		die("${choiceFile} says '${word}'; it must be seatd or elogind", 1)
+	}
+	return word
+}
+
+fn bootLink(name) {
+	return "${etc}/dinit.d/boot.d/${name}"
+}
+
+# whether the service starts at boot (its link in boot.d)
+fn enabled(name) {
+	const l = bootLink(name)
+	return status(test -L $l) == 0
+}
+
+# the link target, as dkbuild image writes it: the administrator's copy in /etc/dinit.d first, else the package's
+fn serviceTarget(name) {
+	if (isFile("${etc}/dinit.d/${name}")) { return "../${name}" }
+	if (isFile("${lib}/dinit.d/${name}")) { return "/usr/lib/dinit.d/${name}" }
+	return null
+}
+
+# greetd's PAM file as the administrator has it: /etc/pam.d/greetd, made from the package's when it is not there yet
+fn pamEtc() {
+	return "${etc}/pam.d/greetd"
+}
+
+fn pamHasElogind() {
+	if (!isFile(pamEtc())) { return false }
+	for (line in text.lines(file.read(pamEtc()))) {
+		if (text.contains(line, "pam_elogind.so") && !text.startsWith(text.trim(line), "#")) { return true }
+	}
+	return false
+}
+
+fn apply(dry) {
+	const want = chosen()
+	if (want == null) {
+		print("seat-select: no choice in ${choiceFile}, nothing to do\n")
+		return
+	}
+	const other = want == "seatd" ? "elogind" : "seatd"
+	const target = serviceTarget(want)
+	if (target == null) {
+		die("${want} is chosen but its service is not installed (apk add ${want})", 1)
+	}
+	if (want == "elogind" && isFile("${lib}/pam.d/greetd") && !isFile("${lib}/security/pam_elogind.so")) {
+		die("elogind is chosen but pam_elogind.so is missing (apk add elogind)", 1)
+	}
+	var steps = []
+	if (!enabled(want)) { list.push(steps, "start ${want} at boot") }
+	if (enabled(other)) { list.push(steps, "do not start ${other} at boot") }
+	# greetd's PAM file only when greetd is installed
+	const greetd = isFile("${lib}/pam.d/greetd") || isFile(pamEtc())
+	if (greetd && want == "elogind" && !pamHasElogind()) { list.push(steps, "add pam_elogind to ${pamEtc()}") }
+	if (greetd && want == "seatd" && pamHasElogind()) { list.push(steps, "take pam_elogind out of ${pamEtc()}") }
+	if (len(steps) == 0) {
+		print("seat-select: ${want} is the seat, as chosen\n")
+		return
+	}
+	print("seat-select: ${want}: ${text.join(steps, "; ")}\n")
+	if (dry) { return }
+
+	if (!enabled(want)) {
+		file.mkdir("${etc}/dinit.d/boot.d")
+		const wl = bootLink(want)
+		if (status(ln -sfn $target $wl) != 0) { die("cannot link ${wl}", 1) }
+	}
+	if (enabled(other)) {
+		const ol = bootLink(other)
+		if (status(rm -f $ol) != 0) { die("cannot remove ${ol}", 1) }
+	}
+	if (greetd && want == "elogind" && !pamHasElogind()) {
+		if (!isFile(pamEtc())) {
+			file.mkdir(path.dir(pamEtc()))
+			file.write(pamEtc(), file.read("${lib}/pam.d/greetd"))
+		}
+		var body = file.read(pamEtc())
+		if (!text.endsWith(body, "\n")) { body = "${body}\n" }
+		file.write(pamEtc(), "${body}${pamLine}\n")
+	}
+	if (greetd && want == "seatd" && pamHasElogind()) {
+		var kept = []
+		for (line in text.lines(file.read(pamEtc()))) {
+			if (!(text.contains(line, "pam_elogind.so") && !text.startsWith(text.trim(line), "#"))) { list.push(kept, line) }
+		}
+		file.write(pamEtc(), "${text.join(kept, "\n")}\n")
+	}
+	print("seat-select: done; ${want} takes the seat from the next boot (the running ${other}, if any, is left alone until then)\n")
+}
+
+fn showStatus() {
+	const want = chosen()
+	print("choice:          ${want == null ? "none (no ${choiceFile}; nothing is changed)" : want}\n")
+	var boot = []
+	for (n in names) {
+		if (enabled(n)) { list.push(boot, n) }
+	}
+	print("started at boot: ${len(boot) == 0 ? "neither" : text.join(boot, ", ")}${len(boot) > 1 ? " (both: they fight over the seat; choose one)" : ""}\n")
+	print("pam_elogind:     ${pamHasElogind() ? "in" : "not in"} ${pamEtc()}\n")
+}
+
+fn use(name) {
+	if (!list.contains(names, name)) {
+		printErr("seat-select: '${name}' is not seatd or elogind\n")
+		exit(2)
+	}
+	file.mkdir(path.dir(choiceFile))
+	file.write(choiceFile, "${name}\n")
+	apply(false)
+}
+
+fn usage() {
+	printErr("usage: seat-select status | apply [--dry-run] | use seatd|elogind\n")
+	exit(2)
+}
+
+if (len(args) == 0) { usage() }
+const verb = args[0]
+if (verb == "status" && len(args) == 1) {
+	showStatus()
+} else if (verb == "apply" && len(args) == 1) {
+	apply(false)
+} else if (verb == "apply" && len(args) == 2 && args[1] == "--dry-run") {
+	apply(true)
+} else if (verb == "use" && len(args) == 2) {
+	use(args[1])
+} else {
+	usage()
+}

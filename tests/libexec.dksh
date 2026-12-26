@@ -89,6 +89,59 @@ file.write("${scratch}/installed", "musl\n")
 file.write(choice, "xorg\n")
 check("no X server installed: nothing to do", selected(["apply"]).status == 0 && installed() == ["musl"])
 
+# ---- seat-select, against a scratch /etc and /usr/lib -------------------------------------------------------------------------
+const seat = "${root}/libexec/seat-select"
+const setc = "${scratch}/seat/etc"
+const slib = "${scratch}/seat/lib"
+const seatChoice = "${setc}/dksysconf/seat"
+file.mkdir("${setc}/dinit.d/boot.d")
+file.mkdir("${slib}/dinit.d")
+file.mkdir("${slib}/pam.d")
+file.mkdir("${slib}/security")
+file.write("${slib}/dinit.d/seatd", "type = process\n")
+file.write("${slib}/dinit.d/elogind", "type = process\n")
+file.write("${slib}/security/pam_elogind.so", "")
+file.write("${slib}/pam.d/greetd", "auth required pam_unix.so\nsession required pam_unix.so\n")
+const seatEnv = {"SEAT_SELECT_CHOICE": seatChoice, "SEAT_SELECT_ETC": setc, "SEAT_SELECT_LIB": slib}
+fn seated(argv) {
+	var res = null
+	testing.env(seatEnv, fn() { res = capture($seat @argv) })
+	return res
+}
+fn bootHas(n) { return status(test -L "${setc}/dinit.d/boot.d/${n}") == 0 }
+fn linkOf(n) { return text.trim(capture(readlink "${setc}/dinit.d/boot.d/${n}").out) }
+# the laptop's case: both started at boot
+ln -s /usr/lib/dinit.d/seatd "${setc}/dinit.d/boot.d/seatd"
+ln -s /usr/lib/dinit.d/elogind "${setc}/dinit.d/boot.d/elogind"
+r = seated(["status"])
+check("seat status: both at boot is named as a problem", r.status == 0 && text.contains(r.out, "they fight over the seat"))
+r = seated(["apply"])
+check("seat: no choice file changes nothing", r.status == 0 && bootHas("seatd") && bootHas("elogind"))
+r = seated(["use", "elogind"])
+check("seat use elogind succeeds", r.status == 0 && file.read(seatChoice) == "elogind\n")
+check("seat elogind: elogind stays at boot, seatd is taken out", bootHas("elogind") && !bootHas("seatd"))
+check("seat elogind: /etc/pam.d/greetd is the package's file plus pam_elogind", file.read("${setc}/pam.d/greetd") == "auth required pam_unix.so\nsession required pam_unix.so\nsession  optional pam_elogind.so\n")
+r = seated(["apply"])
+check("seat apply again: nothing to do", r.status == 0 && text.contains(r.out, "as chosen"))
+r = seated(["use", "seatd"])
+check("seat use seatd succeeds", r.status == 0)
+check("seat seatd: seatd at boot (linked as dkbuild image does), elogind not", bootHas("seatd") && linkOf("seatd") == "/usr/lib/dinit.d/seatd" && !bootHas("elogind"))
+check("seat seatd: pam_elogind taken out, the rest kept", file.read("${setc}/pam.d/greetd") == "auth required pam_unix.so\nsession required pam_unix.so\n")
+# an administrator's own copy of the service in /etc/dinit.d is the one linked
+file.write("${setc}/dinit.d/elogind", "type = process\n")
+file.write(seatChoice, "elogind\n")
+r = seated(["apply", "--dry-run"])
+check("seat --dry-run says what it would do and changes nothing", r.status == 0 && text.contains(r.out, "start elogind at boot") && !bootHas("elogind") && bootHas("seatd"))
+r = seated(["apply"])
+check("seat: the copy in /etc/dinit.d is linked relatively", r.status == 0 && linkOf("elogind") == "../elogind")
+rm -f "${slib}/dinit.d/seatd"
+file.write(seatChoice, "seatd\n")
+check("seat: a chosen service that is not installed fails (1)", seated(["apply"]).status == 1 && bootHas("elogind"))
+file.write(seatChoice, "logind\n")
+check("seat: a choice file with another word fails (1)", seated(["apply"]).status == 1)
+check("seat: use with a wrong name is a usage error (2)", seated(["use", "systemd"]).status == 2)
+check("seat: no arguments is a usage error (2)", seated([]).status == 2)
+
 rm -rf $scratch
 if (failed > 0) {
 	printErr("libexec: ${failed} of ${count} checks failed\n")

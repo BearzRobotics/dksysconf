@@ -110,6 +110,16 @@ The system runs XLibre (the default) or X.org. `rules.d/65-xserver.toml` has the
 - *Skipped,* not failed, when the program or `/usr/bin/apk` is missing, and in an image build (`online = true`).
 - *Not done:* it does not restart the display manager; it says so. Nothing asks the user yet; that is the install-time question of the login-manager design, still open.
 
+## Which seat service (2026-12-25)
+
+The graphical session gets its seat (the display and input devices) from seatd or elogind, and only one may run: both take the devices and fight over them. A laptop ran both, because greetd's service said `depends-on: seatd` while the image enabled elogind; greetd (r6) now starts after either and starts neither, so the one started at boot is the one used. `rules.d/66-seat.toml` has the task `seat-choice`, which runs `libexec/seat-select apply`: it makes the boot links in `/etc/dinit.d/boot.d` and greetd's PAM file follow `/etc/dksysconf/seat` (one word, `seatd` or `elogind`; no file means change nothing). `seat-select status` shows the choice, which of the two start at boot (and says so when both do) and whether pam_elogind is in `/etc/pam.d/greetd`; `seat-select use elogind` writes the choice and applies it.
+
+- *elogind* also registers the login session (XDG_RUNTIME_DIR; the desktop's Shut Down and Restart need no password) through pam_elogind, which apply adds to `/etc/pam.d/greetd` (made from the package's file when there is none). *seatd* only gives the seat; apply takes the pam_elogind line out again.
+- *Never silent.* No `when`, no `watch`: only `dksysconf run seat-choice`, `run --all` and `seat-select` run it, and with no choice file they change nothing.
+- *At the next boot.* It changes what starts at boot, made the way `dkbuild image` makes it (`../NAME` for a copy in `/etc/dinit.d`, else `/usr/lib/dinit.d/NAME`), and never stops the running service: that would end the graphical session.
+- *Fails* (1) when the chosen service is not installed, or elogind is chosen without pam_elogind.so while greetd is installed. *Skipped* in an image build (`online = true`); an image enables its seat itself (`seat` in the image file).
+- Tested by `tests/libexec.dksh` against a scratch /etc and /usr/lib (`SEAT_SELECT_CHOICE`, `SEAT_SELECT_ETC`, `SEAT_SELECT_LIB`).
+
 ## The helper programs are dksh scripts (2026-12-22)
 
-`libexec/pam-selinux` and `libexec/xserver-select` are dksh scripts (`#!/usr/bin/dksh`; dksh 0.16.0-alpha.6 or newer, which the base image has), not POSIX sh. `pam-selinux` was ported from the shell script of rc.8 and gives the same result on every case it was tested with (the new file, its mode, the backup, the exit status and the message). `tests/libexec.dksh` runs both against scratch files and a stub apk (`tests/fixtures/apk-stub`): `dksh tests/libexec.dksh`.
+`libexec/pam-selinux`, `libexec/xserver-select` and `libexec/seat-select` are dksh scripts (`#!/usr/bin/dksh`; dksh 0.16.0-alpha.6 or newer, which the base image has), not POSIX sh. `pam-selinux` was ported from the shell script of rc.8 and gives the same result on every case it was tested with (the new file, its mode, the backup, the exit status and the message). `tests/libexec.dksh` runs both against scratch files and a stub apk (`tests/fixtures/apk-stub`): `dksh tests/libexec.dksh`.
