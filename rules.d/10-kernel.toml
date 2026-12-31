@@ -23,6 +23,13 @@ description = "Apply the kept-kernels limit for the linux-lts package"
 run         = ["/usr/sbin/kernel-keep", "prune", "linux-lts"]
 needs       = ["/usr/sbin/kernel-keep", "/usr/lib/kernel-keep/linux-lts.manifest"]
 
+# linux-zfs: the kernel on the newest series OpenZFS supports, which zfs depends on
+[[task]]
+name        = "kernel-keep-prune-linux-zfs"
+description = "Apply the kept-kernels limit for the linux-zfs package"
+run         = ["/usr/sbin/kernel-keep", "prune", "linux-zfs"]
+needs       = ["/usr/sbin/kernel-keep", "/usr/lib/kernel-keep/linux-zfs.manifest"]
+
 # The initramfs carries copies: hooks, the SELinux policy, the splash theme. When one of those changes, the image has to be made
 # again. kernel-keep knows which kernels are the distribution's; your own and the retained ones are not touched. `online`: an image
 # being built or installed gets its initramfs from the tool doing that.
